@@ -25,7 +25,9 @@ body { background:var(--paper); color:var(--ai); font:16px/1.6 var(--ja); }
 .tabs button { display:flex; flex-direction:column; align-items:center; gap:3px; font-size:11px; font-weight:700; color:var(--mute-ai); min-height:52px; justify-content:center; position:relative; }
 .tabs svg { width:24px; height:24px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
 .tabs button[aria-current="page"] { color:#fff; }
-.tabs button[aria-current="page"]::before { content:""; position:absolute; top:0; width:28px; height:3px; border-radius:2px; background:var(--shu-on-ai); }
+.tabs { position:relative; }
+.tabs .bar { position:absolute; top:6px; left:4px; width:calc((100% - 8px) / 5); display:flex; justify-content:center; pointer-events:none; transform:translateX(calc(var(--at) * 100%)); }
+.tabs .bar::before { content:""; width:28px; height:3px; border-radius:2px; background:var(--shu-on-ai); }
 .tabs .badge { position:absolute; top:4px; left:calc(50% + 6px); min-width:18px; height:18px; border-radius:9px; background:var(--shu-on-ai); color:#fff; font:700 11px/18px var(--num); text-align:center; padding:0 4px; }
 .k { font-size:12px; font-weight:700; color:var(--mute); }
 .press .k, .slab .k, .sheet .k { color:var(--mute-ai); }
@@ -95,9 +97,10 @@ button, a, input, select, textarea { touch-action:manipulation; }
 .ln.tap { grid-template-columns:1fr 64px 64px 14px; text-align:left; }
 .quick { display:flex; gap:8px; margin-top:12px; }
 .quick .pill { flex:1; justify-content:center; border-color:var(--hair); background:#fff; }
-.seg { display:grid; grid-template-columns:1fr 1fr; background:#E9ECF1; border-radius:12px; padding:3px; margin-top:10px; }
-.seg button { min-height:40px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:14px; color:var(--mute); border-radius:10px; }
-.seg button.on { background:#fff; color:var(--ai); box-shadow:0 0 0 1px var(--hair); }
+.seg { position:relative; display:grid; grid-template-columns:1fr 1fr; background:#E9ECF1; border-radius:12px; padding:3px; margin-top:10px; }
+.seg .knob { position:absolute; top:3px; bottom:3px; left:3px; width:calc(50% - 3px); background:#fff; border-radius:10px; box-shadow:0 0 0 1px var(--hair); transform:translateX(calc(var(--at) * 100%)); }
+.seg button { position:relative; min-height:40px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:14px; color:var(--mute); border-radius:10px; }
+.seg button.on { color:var(--ai); }
 .sumrow { background:#fff; border:1px solid var(--hair); border-radius:18px; padding:14px 16px; margin-top:12px; }
 .sumrow .n { font-weight:700; font-size:16px; display:flex; align-items:center; gap:8px; }
 .sumrow .n .pi { width:24px; height:24px; flex:none; }
@@ -278,6 +281,21 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .slide-prev { animation:slide-prev 200ms ease-out; }
 @keyframes slide-next { from { transform:translateX(22px); opacity:0; } to { transform:translateX(0); opacity:1; } }
 @keyframes slide-prev { from { transform:translateX(-22px); opacity:0; } to { transform:translateX(0); opacity:1; } }
+.go.ok { position:relative; animation:go-open .62s cubic-bezier(.22,1,.36,1) both; }
+.go.ok .tick { position:absolute; left:50%; top:50%; width:22px; height:12px; margin:-9px 0 0 -11px; border:3.5px solid #fff; border-top:0; border-right:0; transform:rotate(-45deg); animation:go-tick .62s both; }
+@keyframes go-open { 0%, 45% { clip-path:inset(0 calc(50% - 30px) round 30px); color:transparent; } 100% { clip-path:inset(0 0 round 20px); color:#fff; } }
+@keyframes go-tick { 0% { opacity:0; transform:rotate(-45deg) scale(.4); } 18%, 45% { opacity:1; transform:rotate(-45deg) scale(1); } 60%, 100% { opacity:0; } }
+.slot.in { animation:slot-in .5s cubic-bezier(.34,1.56,.64,1) both; }
+@keyframes slot-in { from { transform:translateY(14px) scale(.96); opacity:0; } to { transform:none; opacity:1; } }
+@property --n { syntax:'<integer>'; inherits:false; initial-value:0; }
+.cu { position:relative; color:transparent; --n:var(--to); counter-reset:n var(--n); animation:cu .8s cubic-bezier(.22,1,.36,1) .15s backwards; }
+.cu::after { content:counter(n); position:absolute; right:0; top:0; color:var(--cu, var(--ai)); }
+@keyframes cu { from { --n:0; } }
+.sumrow .t.hit b { --cu:var(--shu); }
+.spark .ln3 { animation:spark-draw .9s cubic-bezier(.22,1,.36,1) both; }
+.spark .pt { animation:spark-pt .4s .8s cubic-bezier(.34,1.56,.64,1) both; transform-box:fill-box; transform-origin:center; }
+@keyframes spark-draw { from { clip-path:inset(0 100% 0 0); } to { clip-path:inset(0 0 0 0); } }
+@keyframes spark-pt { from { transform:scale(0); } to { transform:none; } }
 @media (prefers-reduced-motion:reduce) {
   *, *::before, *::after { animation:none !important; transition:none !important; scroll-behavior:auto !important; }
 }

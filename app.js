@@ -427,9 +427,24 @@ function homeButton() {
   return button;
 }
 
+const slides = {};
+
+// 選んだ印を前の位置から今の位置へすべらせる。途中で描き直されても、続きから動く
+function slidePill(key, pill, to) {
+  pill.style.setProperty('--at', to);
+  const last = slides[key];
+  if (!last || last.to !== to) slides[key] = { from: last ? last.to : to, to, start: performance.now() };
+  const run = slides[key];
+  const elapsed = performance.now() - run.start;
+  if (run.from === to || elapsed >= 420 || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  pill.animate([{ transform: `translateX(${run.from * 100}%)` }, { transform: `translateX(${to * 100}%)` }],
+    { duration: 420, easing: 'cubic-bezier(.34,1.56,.64,1)' }).currentTime = elapsed;
+}
+
 function renderTabs() {
   tabs.hidden = !['today', 'records', 'detail', 'coach', 'exercises', 'settings'].includes(currentMode);
   tabs.replaceChildren();
+  const current = currentMode === 'detail' ? 'records' : currentMode;
   const icons = [
     ['today', 'ホーム', '<path d="M3 11 12 3.5 21 11M5.5 9.5V20h13V9.5"/>'],
     ['records', '記録', '<path d="M4 20V14h5V9h5V4h6v16z"/>'],
@@ -444,9 +459,7 @@ function renderTabs() {
     svg.setAttribute('aria-hidden', 'true');
     svg.innerHTML = drawing;
     button.prepend(svg);
-    if (mode === (currentMode === 'detail' ? 'records' : currentMode)) {
-      button.setAttribute('aria-current', 'page');
-    }
+    if (mode === current) button.setAttribute('aria-current', 'page');
     if (mode === 'coach') {
       const { posts, seen } = coachFeed();
       const unread = unreadPosts(posts, seen).length;
@@ -454,6 +467,12 @@ function renderTabs() {
     }
     tabs.append(button);
   }
+  const index = icons.findIndex(([mode]) => mode === current);
+  if (index < 0) return;
+  const bar = element('i', '', 'bar');
+  bar.setAttribute('aria-hidden', 'true');
+  tabs.append(bar);
+  slidePill('tabs', bar, index);
 }
 
 const tabModes = ['today', 'records', 'coach', 'exercises', 'settings'];
@@ -1040,7 +1059,8 @@ function renderTrainPaper() {
         small: 'ライン ' + target.value + unit }
       : { num: value(ex, done[0]), title: 'あと' + result.diff, small: 'ライン ' + target.value + unit };
   }
-  const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : ''));
+  const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
+    (justCompleted && card.kind?.startsWith('verdict') ? ' in' : ''));
   if (card.num !== undefined) slot.append(element('span', String(card.num), 'num'));
   const detail = element('div');
   detail.append(element('b', card.title));
@@ -1116,6 +1136,17 @@ function appendSetHistory(parent, ex, sets, highlight = false, compact = false) 
   if (ex.type === 'time') parent.append(document.createTextNode('秒'));
 }
 
+// セットを完了した直後は、次のボタンが ✓ の丸から開いて出る
+function checked(button) {
+  if (!justCompleted) return button;
+  button.classList.add('ok');
+  button.append(element('i', '', 'tick'));
+  button.addEventListener('animationend', event => {
+    if (event.animationName === 'go-open') button.classList.remove('ok');
+  });
+  return button;
+}
+
 function renderTrain() {
   if (rest && rest.end <= Date.now()) {
     endRest(true);
@@ -1145,9 +1176,9 @@ function renderTrain() {
       entry.sets[done.length] = { ...done.at(-1) };
       render();
     }));
-    dock.append(sub, training.index === training.entries.length - 1
+    dock.append(sub, checked(training.index === training.entries.length - 1
       ? action('トレーニングを終える', finishWorkout, 'go')
-      : action('次の種目へ ▶', () => moveExercise(1), 'go'));
+      : action('次の種目へ ▶', () => moveExercise(1), 'go')));
   } else {
     const set = entry.sets[entry.cursor];
     setLoadControls(ex, set, dock, () => {
@@ -1155,7 +1186,7 @@ function renderTrain() {
       render();
     });
     counter(ex, set);
-    dock.append(action((entry.cursor + 1) + 'セット目を完了', completeSet, 'go'));
+    dock.append(checked(action((entry.cursor + 1) + 'セット目を完了', completeSet, 'go')));
   }
   const nav = element('div', '', 'nav');
   const previous = action('◀ 前', () => moveExercise(-1));
@@ -1344,6 +1375,7 @@ function editSet(session, set, index, context) {
 }
 
 let shoutTimer;
+let justCompleted = false;
 
 function shout(word, pr) {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
@@ -1432,7 +1464,9 @@ function completeSet() {
   clearInterval(restInterval);
   const duration = state.settings.restSec * 1000;
   rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500 };
+  justCompleted = true;
   render();
+  justCompleted = false;
   restInterval = setInterval(updateRest, 250);
   if (maximum !== null) shout('BEST!', true);
   else if (result?.kind === 'clear') shout('BREAK!', false);
@@ -1571,6 +1605,22 @@ function finishWorkout() {
   go('summary');
 }
 
+function countUp(parent) {
+  const walker = document.createTreeWalker(parent, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  for (const node of nodes) {
+    const parts = node.textContent.split(/(\d+)/);
+    if (parts.length === 1) continue;
+    node.replaceWith(...parts.map((text, index) => {
+      if (index % 2 === 0) return document.createTextNode(text);
+      const number = element('span', text, 'cu');
+      number.style.setProperty('--to', text);
+      return number;
+    }).filter(item => item.textContent));
+  }
+}
+
 function weekStrip(today) {
   const week = element('div', '', 'week');
   const [year, month, day] = weekStart(today).split('-').map(Number);
@@ -1615,6 +1665,7 @@ function renderSummary() {
     if (cleared) name.append(element('span', '突破', 'stamp'));
     const numbers = element('p', '', 't' + (cleared ? ' hit' : ''));
     appendSetHistory(numbers, ex, sets, true);
+    countUp(numbers);
     const previous = [...state.sessions].filter(item => item.date < training.date &&
       item.sets.some(set => set.exerciseId === id))
       .sort((a, b) => b.date.localeCompare(a.date))[0];
@@ -1624,7 +1675,9 @@ function renderSummary() {
     if (previous) appendSetHistory(last, ex, before);
     const sum = list => list.reduce((total, set) => total + value(ex, set), 0);
     const total = element('p', '合計 ', 'tot');
-    total.append(element('b', sum(sets) + (unit || '回')));
+    const amount = element('b', sum(sets) + (unit || '回'));
+    countUp(amount);
+    total.append(amount);
     // 差を出すのは、セット数と負荷が前回と同じときだけ（条件が違う合計は比べない）
     const loads = new Set([...sets, ...before].map(set => loadText(ex, set)));
     if (before.length === sets.length && loads.size === 1 && sum(sets) !== sum(before)) {
@@ -1674,6 +1727,10 @@ function renderRecords() {
   view.append(heading);
 
   const segments = element('div', '', 'seg');
+  const pill = element('i', '', 'knob');
+  pill.setAttribute('aria-hidden', 'true');
+  segments.append(pill);
+  slidePill('records', pill, recordsView === 'day' ? 1 : 0);
   for (const [kind, label] of [['exercise', '種目ごと'], ['day', '日ごと']]) {
     const button = action(label, () => {
       try {
