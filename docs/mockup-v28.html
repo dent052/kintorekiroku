@@ -1,0 +1,272 @@
+<title>筋トレ記録 動きの見本</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Zen+Kaku+Gothic+New:wght@500;700;900&display=swap">
+<style>
+/* Layout: one column of phone-width demo panels, each the real app part plus a replay control. Colors are the app's own (single light look, like the app). */
+:root {
+  --paper:#F6F7F9; --ai:#1C2B4B; --ai2:#26375C; --shu:#D03C22; --shu-ai:#FF6A4D;
+  --mute:#5E6B82; --mute-ai:#8FA0BF; --hair:#DDE2EA; --white:#FFFFFF; --ground:#E4E8EF;
+  --num:'Barlow Condensed', 'Arial Narrow', sans-serif;
+  --ja:'Zen Kaku Gothic New', 'Hiragino Sans', 'Noto Sans JP', system-ui, sans-serif;
+  --spring:cubic-bezier(.34,1.56,.64,1);
+  --out:cubic-bezier(.22,1,.36,1);
+  color-scheme: light;
+}
+* { box-sizing:border-box; }
+body { background:var(--ground); color:var(--ai); font:15px/1.7 var(--ja); margin:0;
+  padding-left:max(16px, env(safe-area-inset-left, 0px)); padding-right:max(16px, env(safe-area-inset-right, 0px)); padding-block:24px 56px; }
+main { max-width:420px; margin:0 auto; display:flex; flex-direction:column; gap:22px; }
+header h1 { font:900 26px/1.3 var(--ja); margin:0; text-wrap:balance; }
+header p { margin:4px 0 0; color:var(--mute); font-size:13px; }
+section { background:var(--paper); border-radius:24px; overflow:hidden; box-shadow:0 0 0 1px var(--hair); }
+.cap { display:flex; align-items:center; gap:10px; padding:14px 18px 0; }
+.cap h2 { font:900 17px/1.3 var(--ja); margin:0; }
+.where .src { font:700 11px var(--ja); color:var(--mute); background:var(--white); border:1px solid var(--hair); border-radius:9px; padding:1px 8px; margin-left:8px; white-space:nowrap; }
+.cap button { margin-left:auto; }
+.where { margin:2px 18px 0; font-size:12px; color:var(--mute); }
+.stage { padding:16px 18px 20px; }
+.num { font-family:var(--num); font-weight:700; line-height:.88; letter-spacing:-.01em; font-variant-numeric:tabular-nums; }
+button { font:inherit; color:inherit; background:none; border:0; padding:0; cursor:pointer; -webkit-tap-highlight-color:transparent; touch-action:manipulation; }
+button:focus-visible { outline:2px solid var(--shu); outline-offset:3px; }
+.replay { flex:none; white-space:nowrap; font:700 12px var(--ja); color:var(--ai); border:1.5px solid var(--ai); border-radius:16px; padding:3px 12px; }
+.press { background:var(--ai); color:var(--white); border-radius:22px; padding:16px; display:flex; flex-direction:column; gap:12px; }
+
+/* 1 rolling counter */
+.counter { display:grid; grid-template-columns:76px 1fr 76px; align-items:center; text-align:center; }
+.counter > button { height:76px; border-radius:18px; background:var(--ai2); color:var(--white); font:700 38px var(--num); transition:transform .12s; }
+.counter > button:active { transform:scale(.94); }
+.roll { display:inline-flex; align-items:flex-end; justify-content:center; height:84px; overflow:hidden; }
+.roll .d { display:block; position:relative; width:.5em; height:84px; font-size:92px; }
+.roll .d span { position:absolute; left:0; right:0; top:0; height:84px; line-height:84px; transition:transform .38s var(--spring), opacity .3s; }
+.roll small { font:700 14px var(--ja); color:var(--mute-ai); margin:0 0 6px 4px; }
+
+/* 2 complete -> check -> card */
+.slotwrap { height:108px; position:relative; }
+.slot { position:absolute; inset:0; display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:14px; background:var(--white); box-shadow:inset 0 0 0 2px var(--ai); border-radius:20px; padding:12px 18px; }
+.slot .num { font-size:66px; }
+.slot b { display:block; font:900 22px/1.15 var(--ja); }
+.slot small { display:block; font:700 12px var(--ja); color:var(--mute); margin-top:4px; }
+.slot .t { text-align:right; } .slot .t .num { font-size:32px; display:block; margin-top:4px; }
+.slot.goal { box-shadow:inset 0 0 0 1.5px var(--hair); } .slot.goal .num { color:var(--shu); }
+.slot.in { animation:cardin .5s var(--spring) both; }
+@keyframes cardin { from { transform:translateY(14px) scale(.96); opacity:0; } to { transform:none; opacity:1; } }
+.go { height:60px; border-radius:20px; background:var(--shu); color:var(--white); font:900 19px var(--ja); display:grid; place-items:center; margin:0 auto; width:100%;
+  transition:width .32s var(--out), border-radius .32s var(--out), background .2s; position:relative; overflow:hidden; }
+.go .lb { transition:opacity .15s; white-space:nowrap; }
+.go svg { position:absolute; width:28px; height:28px; opacity:0; }
+.go svg path { stroke:var(--white); stroke-width:3.4; fill:none; stroke-linecap:round; stroke-linejoin:round; stroke-dasharray:30; stroke-dashoffset:30; }
+.go.done { width:60px; border-radius:30px; }
+.go.done .lb { opacity:0; }
+.go.done svg { opacity:1; }
+.go.done svg path { transition:stroke-dashoffset .3s .22s var(--out); stroke-dashoffset:0; }
+
+/* 3 count up + line draw */
+.sum { background:var(--white); border:1px solid var(--hair); border-radius:18px; padding:14px 16px; }
+.sum .h { display:flex; align-items:center; gap:8px; font:700 15px var(--ja); }
+.chip { margin-left:auto; font:700 11px var(--ja); border-radius:10px; padding:2px 9px; background:var(--shu); color:var(--white); }
+.chip.pop { animation:pop .45s var(--spring) both; }
+@keyframes pop { from { transform:scale(.3); opacity:0; } to { transform:none; opacity:1; } }
+.sets { display:flex; align-items:baseline; gap:10px; margin-top:10px; }
+.sets .num { font-size:46px; } .sets .num.hit { color:var(--shu); }
+.sets i { font-style:normal; color:var(--mute-ai); font:700 20px var(--num); }
+.cmp { display:flex; justify-content:space-between; font:700 12px var(--ja); color:var(--mute); margin-top:8px; padding-top:8px; border-top:1px solid var(--hair); }
+.cmp b { color:var(--ai); } .cmp .up { color:var(--shu); }
+.spark { display:block; width:100%; height:52px; margin-top:10px; }
+.spark .grid { stroke:var(--hair); stroke-width:1; }
+.spark .ln { fill:none; stroke:var(--ai); stroke-width:2.4; stroke-linejoin:round; stroke-linecap:round; }
+.spark .pt { fill:var(--shu); }
+.spark.draw .ln { stroke-dasharray:var(--len); stroke-dashoffset:var(--len); animation:draw .9s .15s var(--out) forwards; }
+.spark.draw .pt { transform-box:fill-box; transform-origin:center; animation:pop .4s 1s var(--spring) both; }
+@keyframes draw { to { stroke-dashoffset:0; } }
+
+/* 4 sliding pill */
+.seg { position:relative; display:grid; grid-template-columns:1fr 1fr; background:#E9ECF1; border-radius:14px; padding:4px; }
+.seg button { position:relative; z-index:1; height:40px; font:700 14px var(--ja); color:var(--mute); transition:color .25s; }
+.seg button[aria-pressed="true"] { color:var(--ai); }
+.seg .pill { position:absolute; top:4px; bottom:4px; left:4px; width:calc(50% - 4px); background:var(--white); border-radius:11px; box-shadow:0 1px 3px rgba(28,43,75,.12); transition:transform .42s var(--spring); }
+.seg.right .pill { transform:translateX(100%); }
+.tabs { position:relative; display:grid; grid-template-columns:repeat(5,1fr); background:var(--ai); border-radius:18px; padding:8px 4px 10px; margin-top:14px; }
+.tabs button { display:flex; flex-direction:column; align-items:center; gap:3px; font:700 11px var(--ja); color:var(--mute-ai); min-height:48px; justify-content:center; transition:color .25s; }
+.tabs button[aria-current="page"] { color:var(--white); }
+.tabs svg { width:22px; height:22px; stroke:currentColor; fill:none; stroke-width:2; stroke-linecap:round; stroke-linejoin:round; }
+.tabs .bar { position:absolute; top:0; left:4px; width:calc((100% - 8px) / 5); display:flex; justify-content:center; transition:transform .42s var(--spring); }
+.tabs .bar::before { content:""; width:28px; height:3px; border-radius:2px; background:var(--shu-ai); }
+
+/* 5 hold to delete */
+.hold { position:relative; overflow:hidden; height:52px; border-radius:16px; border:1.5px solid var(--shu-ai); color:var(--shu-ai); font:700 15px var(--ja); width:100%; }
+.hold .fill { position:absolute; inset:0; background:var(--shu-ai); transform-origin:left; transform:scaleX(0); }
+.hold.holding .fill { transform:scaleX(1); transition:transform 1.2s linear; }
+.hold .lb { position:relative; }
+.hold.holding .lb, .hold.gone .lb { color:var(--white); }
+.hold.gone { background:var(--shu-ai); border-color:var(--shu-ai); }
+.hint { font-size:12px; color:var(--mute-ai); text-align:center; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation:none !important; transition:none !important; }
+}
+</style>
+
+<main>
+<header>
+  <h1>動きの見本</h1>
+  <p>designbookmark.com/motion の5つの動きを、アプリの部品に当てはめたもの。押して試せます。</p>
+</header>
+
+<section aria-labelledby="h1">
+  <div class="cap"><h2 id="h1">回数が回って変わる</h2></div>
+  <p class="where">トレーニング中の − ＋<span class="src">Number stepper</span></p>
+  <div class="stage"><div class="press">
+    <div class="counter">
+      <button type="button" id="minus" aria-label="1回減らす">−</button>
+      <div class="roll num" id="roll" aria-live="polite"></div>
+      <button type="button" id="plus" aria-label="1回増やす">+</button>
+    </div>
+  </div></div>
+</section>
+
+<section aria-labelledby="h2">
+  <div class="cap"><h2 id="h2">完了 → ✓ → 結果の札</h2><button type="button" class="replay" id="r2">もう一度</button></div>
+  <p class="where">「1セット目を完了」を押したとき<span class="src">Loading to success</span></p>
+  <div class="stage">
+    <div class="slotwrap" id="slotwrap"></div>
+    <div class="press" style="margin-top:14px"><button type="button" class="go" id="go"><span class="lb">1セット目を完了</span><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M6 14.5l5.5 5.5L22 8.5"/></svg></button></div>
+  </div>
+</section>
+
+<section aria-labelledby="h3">
+  <div class="cap"><h2 id="h3">数字が数え上がり、線が描かれる</h2><button type="button" class="replay" id="r3">もう一度</button></div>
+  <p class="where">終わった画面と、記録のグラフ<span class="src">Stat card</span></p>
+  <div class="stage">
+    <div class="sum">
+      <div class="h">ヒップリフト<span class="chip" id="chip">突破</span></div>
+      <div class="sets"><span class="num hit" data-to="14">14</span><i>・</i><span class="num" data-to="12">12</span><i>・</i><span class="num" data-to="11">11</span></div>
+      <div class="cmp"><span>前回 13 ・ 12 ・ 10</span><span>合計 <b data-to="37">37</b><b>回</b> <b class="up">＋2</b></span></div>
+      <svg class="spark" id="spark" viewBox="0 0 300 52" preserveAspectRatio="none" aria-hidden="true">
+        <line class="grid" x1="0" y1="44" x2="300" y2="44"/>
+        <polyline class="ln" points="6,30 80,30 150,40 222,24 292,12"/>
+        <circle class="pt" cx="292" cy="12" r="5"/>
+      </svg>
+    </div>
+  </div>
+</section>
+
+<section aria-labelledby="h4">
+  <div class="cap"><h2 id="h4">選んだ印がすべって移る</h2></div>
+  <p class="where">「種目ごと／日ごと」と、下のタブ<span class="src">Segmented control ・ Tab pill</span></p>
+  <div class="stage">
+    <div class="seg" id="seg"><span class="pill" aria-hidden="true"></span>
+      <button type="button" aria-pressed="true">種目ごと</button><button type="button" aria-pressed="false">日ごと</button></div>
+    <nav class="tabs" id="tabs" aria-label="タブの見本"><span class="bar" aria-hidden="true"></span>
+      <button type="button" aria-current="page"><svg viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9H3z"/></svg>ホーム</button>
+      <button type="button"><svg viewBox="0 0 24 24"><path d="M4 20h16M6 20v-6h4v-4h4V6h4v14"/></svg>記録</button>
+      <button type="button"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>コーチ</button>
+      <button type="button"><svg viewBox="0 0 24 24"><path d="M4 9v6M8 7v10M8 12h8M16 7v10M20 9v6"/></svg>種目</button>
+      <button type="button"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg>設定</button>
+    </nav>
+  </div>
+</section>
+
+<section aria-labelledby="h5">
+  <div class="cap"><h2 id="h5">長押しで消す</h2><button type="button" class="replay" id="r5">もう一度</button></div>
+  <p class="where">「この日の記録を削除」（確認の画面の代わり）<span class="src">Hold to publish</span></p>
+  <div class="stage"><div class="press">
+    <button type="button" class="hold" id="hold"><span class="fill" aria-hidden="true"></span><span class="lb">長押しで、この日の記録を削除</span></button>
+    <p class="hint" id="hint">押し続けると消える。途中で離せば何も起きない</p>
+  </div></div>
+</section>
+</main>
+
+<script>
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+// 1 rolling digits: each digit slides out the way the number moved
+const roll = document.getElementById('roll');
+let reps = 13;
+function drawRoll(prev) {
+  const now = String(reps), before = prev === undefined ? now : String(prev);
+  const up = prev === undefined || reps > prev;
+  const width = Math.max(now.length, before.length);
+  roll.replaceChildren();
+  for (let i = 0; i < width; i++) {
+    const a = now.padStart(width)[i], b = before.padStart(width)[i];
+    const d = document.createElement('span'); d.className = 'd';
+    const cur = document.createElement('span'); cur.textContent = a.trim();
+    d.append(cur);
+    if (a !== b && !still) {
+      const old = document.createElement('span'); old.textContent = b.trim();
+      cur.style.transform = `translateY(${up ? 100 : -100}%)`;
+      d.append(old);
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        cur.style.transform = 'none';
+        old.style.transform = `translateY(${up ? -100 : 100}%)`; old.style.opacity = 0;
+      }));
+    }
+    roll.append(d);
+  }
+  const unit = document.createElement('small'); unit.textContent = '回'; roll.append(unit);
+}
+drawRoll();
+document.getElementById('plus').onclick = () => { const p = reps; reps = Math.min(99, reps + 1); drawRoll(p); };
+document.getElementById('minus').onclick = () => { const p = reps; reps = Math.max(0, reps - 1); drawRoll(p); };
+
+// 2 complete button morphs to a check, then the result card replaces the target card
+const wrap = document.getElementById('slotwrap'), go = document.getElementById('go');
+const goal = '<div class="slot goal"><span class="num">14</span><div><b>今日のライン</b><small>前回 13</small></div></div>';
+const result = '<div class="slot in"><span class="num">13</span><div><b>あと1</b><small>次回のライン 14</small></div><div class="t"><small>休憩</small><span class="num">1:00</span></div></div>';
+function reset2() { wrap.innerHTML = goal; go.classList.remove('done'); go.disabled = false; }
+go.onclick = () => {
+  go.classList.add('done'); go.disabled = true;
+  setTimeout(() => { wrap.innerHTML = result; }, still ? 0 : 650);
+  setTimeout(() => { go.classList.remove('done'); go.querySelector('.lb').textContent = '2セット目を完了'; }, still ? 0 : 1300);
+};
+document.getElementById('r2').onclick = () => { go.querySelector('.lb').textContent = '1セット目を完了'; reset2(); };
+reset2();
+
+// 3 count up and draw the line
+const spark = document.getElementById('spark'), line = spark.querySelector('.ln'), chip = document.getElementById('chip');
+spark.style.setProperty('--len', Math.ceil(line.getTotalLength()));
+function play3() {
+  if (still) return;
+  const items = document.querySelectorAll('[data-to]');
+  const start = performance.now();
+  items.forEach(el => el.textContent = '0');
+  (function tick(t) {
+    const k = Math.min(1, (t - start) / 700), e = 1 - Math.pow(1 - k, 3);
+    items.forEach(el => el.textContent = Math.round(+el.dataset.to * e));
+    if (k < 1) requestAnimationFrame(tick);
+  })(start);
+  spark.classList.remove('draw'); chip.classList.remove('pop'); void spark.getBBox();
+  spark.classList.add('draw'); setTimeout(() => chip.classList.add('pop'), 650);
+}
+document.getElementById('r3').onclick = play3;
+play3();
+
+// 4 sliding pill and tab bar
+const seg = document.getElementById('seg');
+seg.querySelectorAll('button').forEach((b, i) => b.onclick = () => {
+  seg.classList.toggle('right', i === 1);
+  seg.querySelectorAll('button').forEach((x, j) => x.setAttribute('aria-pressed', String(i === j)));
+});
+const tabs = document.getElementById('tabs'), bar = tabs.querySelector('.bar');
+tabs.querySelectorAll('button').forEach((b, i) => b.onclick = () => {
+  bar.style.transform = `translateX(${i * 100}%)`;
+  tabs.querySelectorAll('button').forEach(x => x.removeAttribute('aria-current'));
+  b.setAttribute('aria-current', 'page');
+});
+
+// 5 hold to delete: 1.2s hold, release early cancels
+const hold = document.getElementById('hold'), hint = document.getElementById('hint');
+let timer;
+const startHold = e => {
+  if (hold.classList.contains('gone')) return;
+  e.preventDefault(); hold.classList.add('holding');
+  timer = setTimeout(() => { hold.classList.remove('holding'); hold.classList.add('gone');
+    hold.querySelector('.lb').textContent = '削除しました'; hint.textContent = 'すぐ下に「元に戻す」を出す'; }, 1200);
+};
+const stopHold = () => { clearTimeout(timer); hold.classList.remove('holding'); };
+hold.addEventListener('pointerdown', startHold);
+['pointerup', 'pointerleave', 'pointercancel'].forEach(t => hold.addEventListener(t, stopHold));
+hold.addEventListener('contextmenu', e => e.preventDefault());
+document.getElementById('r5').onclick = () => { hold.classList.remove('gone', 'holding');
+  hold.querySelector('.lb').textContent = '長押しで、この日の記録を削除'; hint.textContent = '押し続けると消える。途中で離せば何も起きない'; };
+</script>
