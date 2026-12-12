@@ -470,7 +470,7 @@ test('training home preserves exercise, set, input and rest for resume', async (
   await home(page);
   await press(page, '続きから').click();
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'train');
-  assert.match(await page.textContent('.tr-top'), /2 \/ 3 ・ 2セット目へ/);
+  assert.match(await page.textContent('.tr-top'), /2 \/ 3/);
   assert.equal(await page.locator('.counter .num').textContent(), amount);
   assert.equal(await page.locator('.counter .pm').last().getAttribute('aria-label'), 'バンドロウ 1回増やす');
   assert.equal(await page.locator('.restbar').count(), 1);

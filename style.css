@@ -889,10 +889,6 @@ dialog.stopwatch{text-align:center}
 .slot.recover>div:first-child{grid-area:1/2/3/3}
 .slot.recover .next-cue{grid-column:1/-1;border-top:1px solid #ffffff47;margin-top:8px;padding-top:10px;font-weight:700;font-size:15px}
 .slot.recover+.track{height:0;margin:0}
-.app[data-mode=train] .slot.recover.large{--dial:min(66vw,29dvh,270px);display:flex;flex-direction:column;padding:14px;gap:8px;text-align:center}
-.slot.recover.large .restbar{order:-1}
-.app[data-mode=train] .slot.recover.large>.num,.slot.recover.large>.num+div{align-self:center}
-.slot.recover.large~.sets,.slot.recover.large~.focus-reminder{display:none}
 .app[data-mode=train] .press .sub{gap:10px}
 .app[data-mode=train] .press .sub button{justify-content:center;border:1px solid #617394;background:#26385d;border-radius:14px}
 .app[data-mode=train] .press .sub button:first-child{flex:1}
@@ -902,13 +898,9 @@ dialog.stopwatch{text-align:center}
   .app[data-mode=train] .slot.recover>.num{font-size:40px}
   .slot.recover .restbar::before{inset:4px}
   .slot.recover .restbar .k{font-size:11px}
-  .app[data-mode=train] .slot.recover.large{--dial:min(60vw,28dvh)}
 }
 .app[data-mode=train] .slot.recover~.sets{margin-top:10px;gap:3px}
 .app[data-mode=train] .slot.recover~.sets .r{min-height:44px}
-.app[data-mode=train] .see:has(.recover.large) .exhead{display:none}
-.app[data-mode=train] .slot.recover.large{margin-top:4px}
-@media(max-height:700px){.app[data-mode=train] .slot.recover.large{--dial:min(60vw,25dvh);padding:8px}}
 .card-modes{display:flex;gap:8px}
 .card-modes .pill{flex:1;justify-content:center;padding:0 6px;min-height:44px}
 .card-modes [aria-pressed=true]{background:white;color:var(--ai);border-color:white}
@@ -982,3 +974,26 @@ dialog.stopwatch{text-align:center}
 }
 
 .shoutfx .hit b:empty{display:none}
+
+.slot.recover .restbar svg{width:16px;height:16px;stroke:#cedbf6;stroke-width:2;fill:none}
+.app[data-mode=train]:has(.recover.large){background:#101c36}
+.app[data-mode=train] .see:has(.recover.large){padding:0 16px;color:white;align-items:center}
+.see:has(.recover.large) :is(.tr-top,.tag2,.track,.sets,.focus-reminder){display:none}
+.app[data-mode=train] .see:has(.recover.large) .exhead{margin-top:max(18px,5dvh);max-width:100%}
+.app[data-mode=train] .slot.recover.large{
+  --dial:min(84vw,47dvh,430px);flex:1 0 auto;width:100%;margin:0;padding:16px 0;
+  display:flex;flex-direction:column;justify-content:center;gap:8px;text-align:center;
+  background:transparent;box-shadow:none
+}
+.slot.recover.large::before,.slot.recover.large::after{display:none}
+.slot.recover.large .restbar{order:-1;margin-bottom:2dvh}
+.slot.recover.large .restbar::before{inset:clamp(7px,2.6vw,13px)}
+.slot.recover.large .restbar svg{width:24px;height:24px}
+.slot.recover.large .restbar .k{font-size:18px}
+.app[data-mode=train] .slot.recover.large>.num,.slot.recover.large>.num+div{align-self:center}
+.app[data-mode=train] .slot.recover.large>.num{font-size:clamp(48px,10dvh,88px)}
+.rest-prev{font:700 clamp(20px,4dvh,32px) var(--ja);color:#c5d1ea}
+.app:has(.recover.large) .press>:not(.sub){display:none}
+.app[data-mode=train]:has(.recover.large) .press{background:transparent;padding:14px 18px max(20px,env(safe-area-inset-bottom))}
+.app[data-mode=train]:has(.recover.large) .press .sub button{min-height:60px;font-size:17px}
+.app[data-mode=train]:has(.recover.large) .press .sub button:last-child{background:var(--shu);border:0}

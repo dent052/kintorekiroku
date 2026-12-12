@@ -1486,7 +1486,7 @@ function moveExercise(offset) {
   render();
 }
 
-function trainingTop(resting) {
+function trainingTop() {
   const top = element('div', '', 'tr-top');
   const progress = action('', trainingExercises, 'prog');
   const dots = element('div', '', 'dots');
@@ -1496,11 +1496,7 @@ function trainingTop(resting) {
     dots.append(element('i', '', index === training.index ? 'on' :
       count >= entry.goal ? 'done' : ''));
   });
-  const ex = state.exercises.find(item => item.id === currentEntry().id);
-  const count = trainingSession()?.sets.filter(set => set.exerciseId === ex.id).length ?? 0;
-  progress.append(dots, element('span',
-    (training.index + 1) + ' / ' + training.entries.length +
-    (resting && count < currentEntry().goal ? ' ・ ' + (count + 1) + 'セット目へ' : ''), 'k'));
+  progress.append(dots, element('span', (training.index + 1) + ' / ' + training.entries.length, 'k'));
   top.append(progress, action('終了', requestFinishWorkout, 'end'));
   return top;
 }
@@ -1521,7 +1517,7 @@ function renderTrainPaper() {
   const tag = element('span', '', 'tag2');
   tag.append(partBadge(ex.part), document.createTextNode(ex.part));
   head.append(title, tag);
-  view.replaceChildren(trainingTop(Boolean(rest)), head);
+  view.replaceChildren(trainingTop(), head);
   // 長い種目名は1行に収まるまで字を小さくする
   for (let size = 32; size >= 22 && title.scrollWidth > title.clientWidth; size -= 2) {
     title.style.fontSize = size + 'px';
@@ -1589,15 +1585,30 @@ function renderTrainPaper() {
   slot.append(detail);
   if (rest) {
     const timer = action('', () => {
-      rest.large = !rest.large;
-      dismissVerdict();
-      renderTrainPaper();
+      training.largeRest = rest.large = !rest.large;
+      rest.verdict = null;
+      render();
+      view.querySelector('.restbar')?.focus({ preventScroll: true });
     }, 'restbar pill');
     timer.setAttribute('aria-pressed', String(!!rest.large));
     timer.setAttribute('aria-label', rest.large ? '休憩タイマーを戻す' : '休憩タイマーを拡大');
     timer.append(element('span', '休憩', 'k'), element('span', '', 'num'));
     slot.classList.add('recover');
-    if (rest.large) slot.classList.add('large');
+    const corners = rest.large ? 'M3 8h5V3 M21 8h-5V3 M3 16h5v5 M21 16h-5v5' :
+      'M8 3H3v5 M16 3h5v5 M8 21H3v-5 M16 21h5v-5';
+    timer.insertAdjacentHTML('beforeend', '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="' + corners + '"/></svg>');
+    if (rest.large) {
+      slot.classList.add('large');
+      if (done.length < entry.goal && !rest.verdict) {
+        const load = loadText(ex, entry.sets[done.length]);
+        const last = previousSets[done.length];
+        if (last && card.kind === 'goal' && card.num !== undefined && upcoming?.changes.at(-1) != null) {
+          const prior = element('span', value(ex, last) + (unit || '回') + ' → ', 'rest-prev');
+          slot.querySelector(':scope > .num').prepend(prior);
+        }
+        if (load) detail.prepend(element('b', load + ' ・ '));
+      }
+    }
     slot.append(timer);
     if (!rest.verdict && done.length >= entry.goal) {
       const next = training.entries[training.index + 1];
@@ -2113,7 +2124,8 @@ function completeSet() {
   }
   clearInterval(restInterval);
   const duration = state.settings.restSec * 1000;
-  rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500 };
+  rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500,
+    large: !!training.largeRest && !final };
   justCompleted = true;
   render();
   justCompleted = false;
