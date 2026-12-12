@@ -35,8 +35,8 @@ function tone(a, b, delay, d, v) {
   o.stop(t + d);
 }
 
-export function burst(index, final, msg, badge) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+export function burst(index, final, msg, badge, hit = false) {
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   closeFx();
   const level = final && index > 1 ? 3 : Math.min(index, 2);
   const fx = document.createElement('div');
@@ -52,10 +52,20 @@ export function burst(index, final, msg, badge) {
 <path transform="translate(259)" d="M0 0H22V32L41 0H66L39 41L64 86H37L22 53V86H0Z"/>
 <path transform="translate(328)" d="M0 0H27L22 59H4ZM2 65H24V86H2Z"/></g></svg><p></p><b></b></div>`;
   fx.dataset.level = level;
+  if (hit) fx.classList.add('victory');
   fx.querySelector('label').textContent =
-    final && index > 1 ? 'FINAL SET' : 'SET ' + String(index).padStart(2, '0');
+    hit ? '★ 勝負セット達成 ★' : final && index > 1 ? 'FINAL SET' : 'SET ' + String(index).padStart(2, '0');
   fx.querySelector('p').textContent = msg;
   fx.querySelector('b').textContent = badge;
+  const skip = document.createElement('button');
+  skip.type = 'button';
+  skip.textContent = 'タップで閉じる';
+  skip.className = 'dismiss-break';
+  fx.append(skip);
+  fx.addEventListener('click', closeFx);
+  fx.addEventListener('keydown', event => {
+    if (event.key === 'Escape') closeFx();
+  });
   document.body.append(fx);
   timer = setTimeout(closeFx, 2140);
   try {
@@ -72,6 +82,7 @@ export function burst(index, final, msg, badge) {
   } catch {
     sound = false;
   }
+  if (still) return;
   const c = fx.querySelector('canvas'),
     ctx = c.getContext('2d'),
     w = (c.width = innerWidth),

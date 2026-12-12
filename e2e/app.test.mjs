@@ -1750,6 +1750,7 @@ test('reload restores exercise, unfinished input, completed sets, notes and the 
   await complete(page);
   await press(page, 'バンドロウ 1回増やす').click();
   const secondValue = await page.locator('.counter .num').textContent();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await page.clock.runFor(10000);
   const remaining = await page.locator('.restbar .num').textContent();
   const checkpoint = await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:training')));
@@ -3496,6 +3497,38 @@ test('reuse a past session keeps its set counts, uses current prefill, and prote
   await row.click();
   assert.equal(await sheet(page).locator('.reuse-plan').count(), 0);
   assert.deepEqual((await stored(page)).sessions, data.sessions);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('BREAK preview is optional, supports reduced motion and never writes a sample record', async () => {
+  const { page, errors, close } = await open();
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.locator('.preview-break').click();
+  const fx = page.locator('.shoutfx');
+  assert.equal(await fx.getAttribute('data-level'), '3');
+  assert.equal(await fx.locator('canvas').isVisible(), false);
+  assert.match(await fx.textContent(), /サンプル/);
+  await fx.getByText('タップで閉じる').click();
+  assert.equal(await fx.count(), 0);
+  assert.equal(await stored(page), null);
+  await settings(page);
+  await page.locator('.preview-break').click();
+  await fx.click();
+  assert.equal(await stored(page), null);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('tapping through a BREAK effect dismisses it without logging another set', async () => {
+  const { page, errors, close } = await open({ data: fixture() });
+  await press(page, '始める').click();
+  await press(page, '腕立て伏せ 1回増やす').click();
+  await complete(page);
+  const button = await page.locator('.press .go').boundingBox();
+  await page.mouse.click(button.x + button.width / 2, button.y + button.height / 2);
+  assert.equal(await page.locator('.shoutfx').count(), 0);
+  assert.equal((await stored(page)).sessions.at(-1).sets.length, 1);
   assert.deepEqual(errors, []);
   await close();
 });

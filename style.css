@@ -410,7 +410,8 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
   color: white;
   z-index: 5;
   animation: break-fade 2.15s both;
-  pointer-events: none;
+  cursor: pointer;
+  touch-action: manipulation;
 }
 .shoutfx[hidden] {
   display: none;
@@ -534,7 +535,14 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .brand img{width:30px;height:30px}
 .welcome-art{background:var(--ai) url('./start.svg') no-repeat right center / 47% auto;color:white;padding:22px 18px;border-radius:20px;margin:16px 0 22px}
 .welcome-art h1{font:900 clamp(24px,6.7vw,32px)/1.38 var(--ja);letter-spacing:-.035em}
-.welcome-art p{font-size:12px;margin-top:14px;color:#f3daca;font-weight:700}
+.preview-break::before{content:'▶';font-size:11px;margin-right:5px;color:#ff946b}
+.welcome-art .preview-break{color:#fff;border:1px solid #798ba8;font-size:13px;min-height:42px;padding:0 12px;margin-top:10px;background:#1c2b4bdb}
+.welcome-art{padding-bottom:15px}
+.dismiss-break{position:absolute;bottom:max(5vh,18px);min-height:44px;padding:0 18px;color:#e5d9df;font:700 13px var(--ja)}
+@media(prefers-reduced-motion:reduce){
+  .shoutfx .hit{transform:none}
+  .shoutfx canvas{display:none}
+}
 .starter-title{font:900 19px var(--ja)}
 .starter-choices,.welcome-alt{display:flex;gap:6px;margin-top:12px}
 .starter-choices .pill,.welcome-alt .pill{min-height:44px;flex:1;justify-content:center;padding:0 4px;border-color:var(--hair);background:#fff;font-size:14px}
@@ -564,7 +572,7 @@ dialog.library:not([open]){display:none}
   .app[data-mode=today] .see{padding-top:12px}
   .welcome-art{padding:12px 14px;margin:10px 0;background-size:auto 110%}
   .welcome-art h1{font-size:22px;line-height:1.2}
-  .welcome-art p{margin-top:6px;font-size:11px}
+  .welcome-art .preview-break{margin-top:6px;min-height:38px;font-size:12px}
   .starter-list>div{min-height:46px}
   .starter-list,.starter-choices{margin-top:7px}
   .starter-title{font-size:17px}
@@ -781,3 +789,78 @@ dialog.stopwatch{text-align:center}
 .reuse-plan{background:var(--ai2);border-radius:16px;padding:12px;display:grid;gap:6px;text-align:center}
 .reuse-plan .pill{justify-content:center;background:white;color:var(--ai);border:0;min-height:44px}
 .reuse-plan small{color:#c6d6f3}
+
+/* 今日の勝負 */
+.challenge,.app[data-mode=train] .slot{
+  --spark:#ff835a;
+  position:relative;isolation:isolate;overflow:hidden;flex:none;border-radius:22px;
+  color:#fff;background:linear-gradient(112deg,#101c36 0%,#192d56 66%,#294370);box-shadow:none
+}
+.challenge{margin:12px 0 0;padding:12px 18px 16px}
+.challenge::after,.slot.aimed::after{
+  content:"";position:absolute;z-index:-1;top:-10%;right:-4%;width:39%;height:120%;
+  background:linear-gradient(150deg,#ffe398 12%,#ff773e 47%,#f2421d 80%);
+  clip-path:polygon(60% 0,100% 0,59% 40%,91% 40%,4% 100%,36% 55%,6% 55%);
+  filter:drop-shadow(0 6px 6px #110b00)
+}
+.challenge::before,.slot.aimed::before{content:"";inset:0;position:absolute;z-index:-2;background:repeating-linear-gradient(124deg,transparent 0 13px,#a9c6ff22 13px 14px);mask-image:linear-gradient(90deg,transparent 32%,black)}
+.challenge-top{display:flex;align-items:center;justify-content:space-between;min-height:35px}
+.challenge-top>b,.focus-kicker{color:#ffb086;letter-spacing:.1em;font-size:13px;font-weight:900}
+.challenge-top .pill{background:#13223ef2;border:1px solid #ffffff70;color:white;font-size:12px;min-height:36px;padding:0 12px}
+.challenge p{font-size:16px;font-weight:900;max-width:82%;overflow-wrap:anywhere;text-shadow:0 1px 4px #101c36}
+.challenge-score{display:flex;align-items:baseline;gap:9px;margin-top:5px;line-height:1}
+.challenge-score span{font-size:14px;color:#d0def4;font-weight:700}
+.challenge-score i{font-style:normal;color:var(--spark)}
+.challenge-score strong{font-size:clamp(54px,16vw,76px);font-style:italic;letter-spacing:-.03em}
+.challenge-score b{font-size:17px}
+.challenge small{display:block;margin-top:10px;color:#ffdab2;font-weight:700}
+.challenge.won,.app[data-mode=train] .slot.clear{background:linear-gradient(115deg,#651325,#b22a12 62%,#fd6927)}
+.challenge.won .challenge-top b,.result-banner>strong{font:italic 900 38px/.95 'Barlow Condensed',sans-serif;color:#fff0b1;letter-spacing:0}
+.result-banner{padding-block:22px}
+.result-banner>strong{font-size:clamp(34px,13vw,65px)}
+.result-banner p{margin-top:9px}
+.pick-row{gap:10px;text-align:left}
+.pick-row b{color:#ffd1b5;flex:none}
+.pick-row[aria-pressed=true] span::before{content:'✓ ';color:#ff916b}
+.challenge+.head .hello{margin-top:0;font-size:22px}
+.challenge+.head .hello small{display:none}
+.app[data-mode=today] .challenge+.head{margin:15px 0 0}
+.app[data-mode=today] .challenge~.lines .ln{min-height:68px}
+.app[data-mode=train] .exhead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px}
+.app[data-mode=train] .exhead .tag2{flex:none;margin:0}
+.app[data-mode=train] .slot>.num{color:#ff9569;font-size:clamp(56px,18vw,84px)}
+.app[data-mode=train] .slot small,.app[data-mode=train] .slot .k{color:#d2def1}
+.app[data-mode=train] .slot .restbar .num,.app[data-mode=train] .slot.clear>.num{color:white}
+.app[data-mode=train] .slot.aimed::after{opacity:.17}
+.app[data-mode=train] .slot.aimed{box-shadow:inset 4px 0 #ff6e3e}
+.focus-kicker{display:block;margin-bottom:4px;font-size:12px}
+.app[data-mode=train] .track>div{background:var(--shu)}
+.app[data-mode=train] .sets{margin:18px 0 0;gap:6px}
+.app[data-mode=train] .sets :is(.hd,.r){grid-template-columns:17% 1fr 1fr 19%}
+.app[data-mode=train] .sets .r{background:white;border:1px solid var(--hair);border-radius:13px;min-height:55px;padding-inline:12px}
+.app[data-mode=train] .sets .r.cur{box-shadow:inset 0 0 0 2px var(--ai)}
+.app[data-mode=train] .sets .r.picked.cur{box-shadow:inset 0 0 0 2px var(--shu);background:#fff5ee}
+.sets .r.picked .no::after{content:'★';font-size:11px;margin-left:3px;color:var(--shu)}
+.app[data-mode=train] .sets .r.broken{background:#fff2e7;border-color:#ffcfaf}
+.set-win{font:900 12px var(--ja);color:#ad3318;text-align:right}
+.focus-reminder{font-weight:700;color:var(--mute);font-size:12px;margin-top:12px}
+.podium{flex:none;margin-top:14px;background:white;border:1px solid var(--hair);border-radius:22px;overflow:hidden;padding-bottom:12px}
+.podium .challenge{margin:0;border-radius:0}
+.podium .work-count{display:flex;justify-content:space-evenly;text-align:center;margin:0;padding:14px 0;background:white;color:var(--ai)}
+.work-count div{width:33.33%;display:grid;gap:4px;font:700 12px var(--ja)}
+.work-count div+div{border-left:1px solid var(--hair)}
+.work-count .num{font-size:34px}
+.podium .card-open{margin:auto;display:flex;justify-content:center;width:calc(100% - 24px);border:0;background:#eef2f8}
+@media(max-height:760px){
+  .challenge{padding:8px 14px 12px}
+  .challenge p{font-size:14px}
+  .challenge-score strong{font-size:46px}
+  .app[data-mode=train] .sets{margin-top:6px;gap:3px}
+  .app[data-mode=train] .sets .r{min-height:41px}
+  .app[data-mode=train] .slot>.num{font-size:48px}
+  .app[data-mode=train] .slot .restbar .num{font-size:30px}
+}
+.shoutfx .hit p{padding-inline:12px;text-wrap:balance}
+.shoutfx.victory .hit label{display:inline-block;font:900 16px var(--ja);letter-spacing:.08em;color:#241222;background:#ffda79;border-radius:3px;padding:5px 17px;margin-bottom:14px}
+.shoutfx.victory{background:radial-gradient(ellipse at center,#ad470f,#3e1116 46%,#090914 84%)}
+.shoutfx.victory .hit b{background:none;color:#ffd16b;font-size:17px}

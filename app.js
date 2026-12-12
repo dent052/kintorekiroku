@@ -832,6 +832,10 @@ function showLibrary(plan, { count, onAdded } = {}) {
   buttonText();
 }
 
+function previewBreak() {
+  burst(3, true, '前回の3セット目より ＋1回', 'サンプル ・ 記録は残りません');
+}
+
 function welcome() {
   const brand = element('div', '', 'brand');
   const icon = element('img');
@@ -851,7 +855,7 @@ function welcome() {
   const hero = element('div', '', 'welcome-art');
   const title = element('h1', '今日の自分を、');
   title.append(element('br'), document.createTextNode('次の目標に。'));
-  hero.append(title, element('p', '前回を超えたセットで BREAK!'));
+  hero.append(title, action('BREAK! を体験', previewBreak, 'pill preview-break'));
   const heading = element('h2', 'どこから始める？', 'starter-title');
   const tabs = element('div', '', 'starter-choices');
   const preview = element('div', '', 'starter-list');
@@ -907,6 +911,69 @@ function plannedSets(id, today) {
   }
 }
 
+// A single personal challenge follows the workout, including a resumed session.
+let focusPick;
+function challengeOptions(ids, date) {
+  const options = [];
+  for (const id of ids) {
+    const ex = state.exercises.find(item => item.id === id);
+    const before = previousSetsFor(ex, date);
+    const count = plannedSets(id, date) ?? before.length;
+    const first = line(state, id, date);
+    before.slice(0, count).forEach((set, index) => {
+      const old = value(ex, set);
+      const goal = index ? old + 1 : first.value;
+      if (!goal || goal <= old || goal > (ex.type === 'time' ? 600 : 999)) return;
+      options.push({ id, index, old, goal, kg: set.kg, bandId: set.bandId });
+    });
+  }
+  return options;
+}
+
+function challengeResult(pick, sets) {
+  const ex = state.exercises.find(item => item.id === pick.id);
+  if (!ex) return { label: '種目の記録なし', unit: '', changed: true };
+  const set = sets.filter(item => item.exerciseId === pick.id)[pick.index];
+  const unit = ex.type === 'time' ? '秒' : '回';
+  const actual = set && value(ex, set);
+  const changed = set && (ex.type === 'weight' && set.kg !== pick.kg ||
+    ex.type === 'band' && set.bandId !== pick.bandId);
+  const won = !!set && !changed && actual >= pick.goal;
+  const label = ex.name + (loadText(ex, pick) ? ' ' + loadText(ex, pick) : '') + ' ・ ' + (pick.index + 1) + 'セット目';
+  return { label, unit, actual, changed, won };
+}
+
+function challengePanel(pick, sets, options) {
+  const { label, unit, actual, changed, won } = challengeResult(pick, sets);
+  const panel = element('section', '', 'challenge' + (won ? ' won' : ''));
+  const top = element('div', '', 'challenge-top');
+  top.append(element('b', won ? 'BREAK!' : options ? '今日の勝負' : '勝負セット'));
+  if (options?.length > 1) top.append(action('目標を選ぶ', () => {
+    const { sheet, content } = homeSheet('今日の勝負を選ぶ');
+    content.append(element('p', '一番伸ばしたいセットをひとつ選ぼう。ほかのセットでも突破は狙えます。', 'dim'));
+    for (const option of options) {
+      const info = challengeResult(option, []);
+      const row = action('', () => {
+        focusPick = option;
+        sheet.close();
+        render();
+      }, 'row pick-row');
+      row.setAttribute('aria-pressed', String(option === pick));
+      row.append(element('span', info.label), element('b', option.goal + info.unit));
+      content.append(row);
+    }
+  }, 'pill'));
+  const score = element('div', '', 'challenge-score');
+  const next = actual ?? pick.goal;
+  score.append(element('span', '前回 ' + pick.old + unit), element('i', '→'),
+    element('strong', String(next), 'num'), element('b', unit));
+  panel.append(top, element('p', label), score);
+  if (changed) panel.replaceChildren(top, element('p', state.exercises.find(ex => ex.id === pick.id)?.name ?? label), element('strong', '負荷を変えて記録'));
+  else if (actual !== undefined) panel.append(element('small',
+    won ? '目標 ' + pick.goal + unit + ' 達成' : '目標 ' + pick.goal + unit + ' まであと' + (pick.goal - actual) + unit));
+  return panel;
+}
+
 function renderToday() {
   view.replaceChildren();
   dock.replaceChildren();
@@ -945,6 +1012,14 @@ function renderToday() {
   picker.prepend(pencil);
   head.append(hello);
   if (!resume) head.append(picker);
+  if (!resume && !todaySets.length && !lightToday()) {
+    const options = challengeOptions(ids, today);
+    focusPick = options.find(item => item.id === focusPick?.id && item.index === focusPick.index)
+      ?? options.find(item => item.index === 1) ?? options[0];
+    if (focusPick) view.append(challengePanel(focusPick, [], options));
+  } else if (resume && training.focus) {
+    view.append(challengePanel(training.focus, todaySets));
+  } else focusPick = null;
   view.append(head);
   if (resume) {
     const entry = currentEntry();
@@ -1274,6 +1349,7 @@ function startWorkout(light = lightToday(), initialSets) {
   const session = state.sessions.find(item => item.date === date);
   endRest(false);
   training = { date, light, index: 0, entries: [],
+    focus: !light && !session && focusPick && ids.includes(focusPick.id) ? focusPick : null,
     note: session?.note ?? '', toCoach: session?.toCoach === true };
   training.entries = ids.map(id => trainingEntry(id, initialSets ?? plannedSets(id, date)));
   go('train');
@@ -1428,6 +1504,15 @@ function renderTrainPaper() {
   }
   const track = element('div', '', 'track' + (rest ? '' : ' off'));
   track.append(element('div'));
+  const focus = training.focus;
+  const aimed = focus?.id === ex.id && focus.index === done.length && done.length < entry.goal;
+  if (aimed && !card.kind?.startsWith('verdict')) {
+    const info = challengeResult(focus, [...done, entry.sets[done.length]]);
+    if (!info.changed) {
+      slot.classList.add('aimed');
+      detail.prepend(element('span', '勝負セット', 'focus-kicker'));
+    }
+  }
   view.append(slot, track);
   const table = element('div', '', 'sets');
   const header = element('div', '', 'hd');
@@ -1436,6 +1521,7 @@ function renderTrainPaper() {
     header.append(element('span', text));
   }
   table.append(header);
+  const changes = compareSets(ex, done, previousSets).changes;
   for (let index = 0; index < Math.max(entry.goal, done.length); index++) {
     const saved = done[index];
     const current = !saved && index === done.length && done.length < entry.goal;
@@ -1445,13 +1531,24 @@ function renderTrainPaper() {
     const today = saved ?? (current ? entry.sets[index] : null);
     const number = setValue(ex, today, 'td');
     if (!today) number.style.color = 'var(--hair)';
-    if (index === 0 && saved && result.kind === 'clear') number.classList.add('over');
+    const broken = saved && (index ? changes[index] > 0 : result.kind === 'clear');
+    if (broken) {
+      number.classList.add('over');
+      row.classList.add('broken');
+    }
+    if (focus?.id === ex.id && focus.index === index) row.classList.add('picked');
     row.append(element('span', String(index + 1), 'no'),
       setValue(ex, previousSets[index], 'pv'), number,
-      element('span', '', saved ? 'ok' : ''));
+      broken ? element('span', index ? signed(changes[index]) + (unit || '回') : '突破', 'set-win') :
+        element('span', '', saved ? 'ok' : ''));
     table.append(row);
   }
   view.append(table);
+  if (focus && focus.id !== ex.id) {
+    const info = challengeResult(focus, session?.sets ?? []);
+    if (info.actual === undefined || info.won) view.append(element('p',
+      (info.won ? 'BREAK!　' : '勝負　') + info.label + '　' + (info.actual ?? focus.goal) + info.unit, 'focus-reminder'));
+  }
   if (rest) updateRest();
 }
 
@@ -1905,8 +2002,10 @@ function completeSet() {
   restInterval = setInterval(updateRest, 250);
   if (cleared || maximum !== null) {
     const best = maximum !== null ? '★ 自己ベスト更新 ' + value(ex, set) + unit : '';
+    const focus = training.focus;
+    const hit = focus?.id === ex.id && focus.index === sets.length - 1 && challengeResult(focus, sets).won;
     burst(sets.length, final, cleared ? message : '自己ベスト更新　' + value(ex, set) + unit,
-      [cleared && best, (!best || final || !cleared) && total].filter(Boolean).join(' ・ '));
+      [cleared && best, (!best || final || !cleared) && total].filter(Boolean).join(' ・ '), hit);
   }
 }
 
@@ -2132,11 +2231,16 @@ function renderSummary() {
   const ids = [...new Set(session?.sets.map(set => set.exerciseId) ?? [])];
   const bests = session ? session.sets.filter(set => prKind(state, set, session.id) === 'pr')
     .map(set => set.exerciseId) : [];
-  view.append(element('p', ids.length + '種目 ・ ' + (session?.sets.length ?? 0) + 'セット ・ 自己ベスト ' +
-    new Set(bests).size + '種目', 'work-count'));
+  const focus = training.focus;
+  const played = focus && challengeResult(focus, session?.sets ?? []);
+  const podium = element('div', '', 'podium');
+  const headline = element('div', '', 'work-count');
+  if (played?.actual !== undefined) podium.append(challengePanel(focus, session.sets));
+  podium.append(headline);
+  view.append(podium);
   const parts = {};
   let breaks = 0;
-  if (ids.length) view.append(action('記録カード', () => showWorkoutCard({
+  if (ids.length) podium.append(action('記録カード', () => showWorkoutCard({
     date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
     exercises: ids.length, sets: session.sets.length,
     bests: new Set(bests).size, breaks
@@ -2175,6 +2279,21 @@ function renderSummary() {
     }
     view.append(row);
   }
+  if (played?.actual === undefined) {
+    const banner = element('section', '', 'challenge result-banner' + (breaks ? ' won' : ''));
+    banner.append(element('strong', breaks ? 'BREAK!' : ids.length ? 'DONE!' : '今日はここまで'),
+      element('p', breaks ? breaks + '種目で突破' : ids.length ? '通算 ' + totalDays(state) + '日目のトレーニング' : '完了したセットはありません'));
+    podium.prepend(banner);
+  }
+  if (ids.length) {
+    for (const [n, title] of [[ids.length, '種目'], [session.sets.length, 'セット'],
+      bests.length ? [new Set(bests).size, '自己ベスト'] : breaks ? [breaks, '突破種目'] :
+      [weekStats(state, training.date).days, '今週の日数']]) {
+      const stat = element('div');
+      stat.append(element('b', String(n), 'num'), element('span', title));
+      headline.append(stat);
+    }
+  } else headline.remove();
   const week = element('div', '', 'bm-card');
   week.append(element('p', '今週', 'k'), weekStrip(training.date));
   view.append(week);
@@ -3072,7 +3191,7 @@ function renderSettings() {
   if (!installed && !navigator.standalone && !window.matchMedia?.('(display-mode: standalone)').matches) {
     general.append(action('ホーム画面に追加', installGuide, 'install-entry'));
   }
-  general.append(sound);
+  general.append(sound, action('BREAK! を体験', previewBreak, 'preview-break'));
   general.append(
     stepper('休憩秒数', state.settings.restSec, 30, 300, 15, value => {
       state.settings.restSec = value;
