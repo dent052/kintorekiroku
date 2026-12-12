@@ -1,5 +1,6 @@
+import { burst, closeFx, soundEnabled, toggleSound } from './break.js';
 import {
-  localDate, parseImport, value, load, recent, totalDays,
+  compareSets, localDate, parseImport, value, load, recent, totalDays,
   firstSet, line, firstSetResult, lineText, prefill, rows, prKind, personalBest,
   menuExercises, setHistory, clearCount, weekHeat, history, bodyAvg7,
   weekStart, weekStats, toBase64Utf8, consultText, parsePosts,
@@ -20,10 +21,15 @@ let screen = { mode: 'today', depth: 0 };
 let pendingTab = null;
 let menu;
 let toastTimeout;
-let recordsView = 'exercise';
+let recordsView = 'day';
+let recordMonth = '';
+let recordFilter = '';
+let trendId = '';
+let trendPeriod = '';
 let calendarMonth = null; // 'YYYY-MM' shown in the records calendar; null = this month
 try {
-  if (JSON.parse(localStorage.getItem('kintore:recordsView')) === 'day') recordsView = 'day';
+  const saved = JSON.parse(localStorage.getItem('kintore:recordsView'));
+  if (['day', 'exercise', 'analysis'].includes(saved)) recordsView = saved;
 } catch {}
 
 window.history.replaceState(screen, '');
@@ -481,7 +487,7 @@ let swipeStart = null;
 app.addEventListener('touchstart', event => {
   const touch = event.touches[0];
   swipeStart = event.touches.length === 1 &&
-    !event.target.closest('input, textarea, select, .chips')
+    !event.target.closest('input, textarea, select, .chips, .matrix')
     ? { x: touch.clientX, y: touch.clientY, t: Date.now() } : null;
 }, { passive: true });
 app.addEventListener('touchcancel', () => { swipeStart = null; });
@@ -512,6 +518,7 @@ app.addEventListener('touchend', event => {
 let renderedScreen = null;
 
 function render() {
+  closeFx();
   stopCounter();
   const scrollTop = screen === renderedScreen && currentMode !== 'train' ? view.scrollTop : 0;
   renderedScreen = screen;
@@ -986,6 +993,7 @@ function currentEntry() {
 }
 
 function dismissVerdict() {
+  closeFx();
   if (rest?.verdict) {
     rest.verdict = null;
     saveTraining();
@@ -1025,9 +1033,10 @@ function renderTrainPaper() {
   const session = trainingSession();
   const done = session?.sets.filter(set => set.exerciseId === ex.id) ?? [];
   entry.cursor = done.length;
-  const [previous] = recent(state, ex.id, training.date, 1);
-  const previousSets = previous?.sets.filter(set => set.exerciseId === ex.id) ?? [];
+  const previousSets = previousSetsFor(ex, training.date);
   const target = line(state, ex.id, training.date);
+  const upcoming = done.length && done.length < entry.goal && previousSets[done.length]
+    ? compareSets(ex, [...done, entry.sets[done.length]], previousSets) : null;
   const result = done.length ? firstSetResult(state, ex.id, training.date, done[0]) : null;
   const head = element('div', '', 'exhead');
   const title = element('h1', ex.name, 'exname');
@@ -1045,6 +1054,15 @@ function renderTrainPaper() {
   if (rest?.verdict && Date.now() < rest.verdictUntil) {
     card = { num: rest.verdict.value, title: rest.verdict.title, small: rest.verdict.small,
       kind: 'verdict' + (rest.verdict.pr ? ' pr' : rest.verdict.clear ? ' clear' : '') };
+  } else if (upcoming && upcoming.changes.at(-1) !== null) {
+    const last = value(ex, previousSets[done.length]);
+    const suffix = unit || '回';
+    card = { kind: 'goal', num: last + 1, title: (done.length + 1) + 'セット目の目標' + (unit && '（秒）'),
+      small: '前回 ' + last + suffix };
+    if (done.length + 1 === entry.goal && upcoming.delta !== null) {
+      const need = value(ex, entry.sets[done.length]) - upcoming.delta + 1;
+      card.small = need > 0 ? '合計突破まで ' + need + suffix : '合計突破済み';
+    }
   } else if (result?.kind === 'newload') {
     card = { title: '新しい負荷', kind: 'goal' };
   } else if (target.kind === 'up') {
@@ -1374,37 +1392,15 @@ function editSet(session, set, index, context) {
   draw();
 }
 
-let shoutTimer;
 let justCompleted = false;
 
-function shout(word, pr) {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  clearTimeout(shoutTimer);
-  document.querySelector('.shoutfx')?.remove();
-  const app = document.querySelector('.app');
-  app.classList.remove('shake');
-  const fx = element('div', '', 'shoutfx' + (pr ? ' pr' : ''));
-  fx.setAttribute('aria-hidden', 'true');
-  const box = element('div', '', 'word');
-  const letters = element('div');
-  [...word].forEach((letter, index) => letters.append(element('span', letter,
-    letter === '!' ? 'c6' : 'c' + Math.min(index + 1, 5))));
-  box.append(letters);
-  fx.append(element('div', '', 'slab'), box);
-  document.body.append(fx);
-  // size the lettering to the screen whatever font actually loaded (offsetWidth ignores the rotate)
-  const fit = () => {
-    letters.style.fontSize = '100px';
-    letters.style.fontSize = Math.min(118, 100 * (innerWidth - 70) / letters.offsetWidth) + 'px';
-  };
-  fit();
-  document.fonts?.load('italic 900 100px "Barlow Condensed"').then(fit, () => {});
-  void app.offsetWidth;
-  app.classList.add('shake');
-  shoutTimer = setTimeout(() => {
-    fx.remove();
-    app.classList.remove('shake');
-  }, 1500);
+function previousSetsFor(ex, date) {
+  const [previous] = recent(state, ex.id, date, 1);
+  return previous?.sets.filter(set => set.exerciseId === ex.id) ?? [];
+}
+
+function signed(amount) {
+  return (amount > 0 ? '＋' : amount < 0 ? '−' : '±') + Math.abs(amount);
 }
 
 function completeSet() {
@@ -1461,6 +1457,22 @@ function completeSet() {
       small: 'これまで ' + maximum + (ex.type === 'time' ? '秒' : '回') + detail, pr: true };
     navigator.vibrate?.([80, 60, 160]);
   }
+  const sets = session.sets.filter(item => item.exerciseId === ex.id);
+  const comparison = compareSets(ex, sets, previousSetsFor(ex, training.date));
+  const final = sets.length === entry.goal;
+  const gain = comparison.changes.at(-1);
+  const unit = ex.type === 'time' ? '秒' : '回';
+  const totalBreak = final && comparison.delta !== null && comparison.delta > 0;
+  const cleared = first ? result.kind === 'clear' : gain > 0 || totalBreak;
+  const message = first ? 'ライン突破　' + value(ex, set) + unit :
+    gain > 0 ? '前回の' + sets.length + 'セット目より ' + signed(gain) + unit : '合計で前回を突破';
+  const total = (final ? '合計 ' : 'ここまで ') + comparison.total + unit +
+    (final && comparison.delta !== null ? '（' + signed(comparison.delta) + unit + '）' : '');
+  if (!first && cleared && maximum === null) {
+    verdict = { value: value(ex, set), title: gain > 0 ? '前回比 ' + signed(gain) + unit : '合計突破',
+      small: total, clear: true };
+    navigator.vibrate?.(60);
+  }
   clearInterval(restInterval);
   const duration = state.settings.restSec * 1000;
   rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500 };
@@ -1468,8 +1480,11 @@ function completeSet() {
   render();
   justCompleted = false;
   restInterval = setInterval(updateRest, 250);
-  if (maximum !== null) shout('BEST!', true);
-  else if (result?.kind === 'clear') shout('BREAK!', false);
+  if (cleared || maximum !== null) {
+    const best = maximum !== null ? '★ 自己ベスト更新 ' + value(ex, set) + unit : '';
+    burst(sets.length, final, cleared ? message : '自己ベスト更新　' + value(ex, set) + unit,
+      [cleared && best, (!best || final || !cleared) && total].filter(Boolean).join(' ・ '));
+  }
 }
 
 function updateRest() {
@@ -1646,6 +1661,8 @@ function renderSummary() {
   const ids = [...new Set(session?.sets.map(set => set.exerciseId) ?? [])];
   const bests = session ? session.sets.filter(set => prKind(state, set, session.id) === 'pr')
     .map(set => set.exerciseId) : [];
+  view.append(element('p', ids.length + '種目 ・ ' + (session?.sets.length ?? 0) + 'セット ・ 自己ベスト ' +
+    new Set(bests).size + '種目', 'work-count'));
   const parts = {};
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
@@ -1663,30 +1680,7 @@ function renderSummary() {
     name.append(partBadge(ex.part), element('span', ex.name));
     if (bests.includes(id)) name.append(element('em', '自己ベスト'));
     if (cleared) name.append(element('span', '突破', 'stamp'));
-    const numbers = element('p', '', 't' + (cleared ? ' hit' : ''));
-    appendSetHistory(numbers, ex, sets, true);
-    countUp(numbers);
-    const previous = [...state.sessions].filter(item => item.date < training.date &&
-      item.sets.some(set => set.exerciseId === id))
-      .sort((a, b) => b.date.localeCompare(a.date))[0];
-    const before = previous?.sets.filter(set => set.exerciseId === id) ?? [];
-    const compare = element('div', '', 'cmp');
-    const last = element('p', previous ? '前回 ' : '初回', 'p');
-    if (previous) appendSetHistory(last, ex, before);
-    const sum = list => list.reduce((total, set) => total + value(ex, set), 0);
-    const total = element('p', '合計 ', 'tot');
-    const amount = element('b', sum(sets) + (unit || '回'));
-    countUp(amount);
-    total.append(amount);
-    // 差を出すのは、セット数と負荷が前回と同じときだけ（条件が違う合計は比べない）
-    const loads = new Set([...sets, ...before].map(set => loadText(ex, set)));
-    if (before.length === sets.length && loads.size === 1 && sum(sets) !== sum(before)) {
-      const diff = sum(sets) - sum(before);
-      total.append(document.createTextNode(' '),
-        element('b', (diff > 0 ? '＋' : '−') + Math.abs(diff), diff > 0 ? 'up' : ''));
-    }
-    compare.append(last, total);
-    row.append(name, numbers, compare);
+    row.append(name, comparisonTable(ex, sets, previousSetsFor(ex, training.date)));
     if (target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
       const after = line(state, id, localDate(next));
       const verdict = element('div', '', 'cmp ln2');
@@ -1730,8 +1724,8 @@ function renderRecords() {
   const pill = element('i', '', 'knob');
   pill.setAttribute('aria-hidden', 'true');
   segments.append(pill);
-  slidePill('records', pill, recordsView === 'day' ? 1 : 0);
-  for (const [kind, label] of [['exercise', '種目ごと'], ['day', '日ごと']]) {
+  slidePill('records', pill, ['day', 'exercise', 'analysis'].indexOf(recordsView));
+  for (const [kind, label] of [['day', '履歴'], ['exercise', '種目別'], ['analysis', '分析']]) {
     const button = action(label, () => {
       try {
         localStorage.setItem('kintore:recordsView', JSON.stringify(kind));
@@ -1740,21 +1734,28 @@ function renderRecords() {
         return;
       }
       recordsView = kind;
+      view.scrollTop = 0;
       render();
     }, kind === recordsView ? 'on' : '');
+    button.dataset.view = kind;
     button.setAttribute('aria-pressed', String(kind === recordsView));
     segments.append(button);
   }
   view.append(segments);
-  if (recordsView === 'day') {
-    renderRecordDays(today);
-    return;
-  }
-  if (!state.sessions.some(session => session.sets.length) && !state.body.length) {
+  const dates = [...new Set([
+    ...state.sessions.filter(session => session.sets.length).map(session => session.date),
+    ...state.skips.map(skip => skip.date), ...state.body.map(entry => entry.date)
+  ])].sort((a, b) => b.localeCompare(a));
+  const seen = new Set(state.sessions.flatMap(session => session.sets.map(set => set.exerciseId)));
+  const exercises = state.exercises.filter(ex => seen.has(ex.id));
+  if (recordsView === 'day' && dates.length) return renderHistory(dates, exercises);
+  if (recordsView === 'exercise') return renderTrend(exercises);
+  if (!exercises.length && !state.body.length) {
     const empty = element('div', '', 'empty');
     empty.append(emptyIllustration(), element('b', 'まだ記録がありません'),
       element('p', '1回トレーニングすると、ここに種目ごとの伸びが階段で出ます。'));
     view.append(empty);
+    if (dates.length) renderCalendar(today, dates);
     return;
   }
 
@@ -1768,8 +1769,8 @@ function renderRecords() {
   }
 
   view.append(bodyMapCard('map', weekStats(state, today).partSets));
-  const recorded = new Set(state.sessions.flatMap(session => session.sets.map(set => set.exerciseId)));
-  for (const ex of state.exercises.filter(ex => recorded.has(ex.id))) {
+  renderCalendar(today, dates);
+  for (const ex of exercises) {
     const entries = setHistory(state, ex.id);
     const latest = entries.at(-1);
     const sets = state.sessions.filter(session => session.date === latest.date)
@@ -2508,6 +2509,14 @@ function renderSettings() {
   });
 
   const general = settingsSection('一般');
+  const sound = action('BREAK! 効果音　' + (soundEnabled() ? 'ON' : 'OFF'), () => {
+    try {
+      if (!toggleSound()) return toast('この端末では効果音を使えません');
+      render();
+    } catch { toast('効果音の設定を保存できませんでした'); }
+  });
+  sound.setAttribute('aria-pressed', String(soundEnabled()));
+  general.append(sound);
   general.append(
     stepper('休憩秒数', state.settings.restSec, 30, 300, 15, value => {
       state.settings.restSec = value;
@@ -3025,11 +3034,7 @@ function recordSpark(entries, ups = []) {
   return svg;
 }
 
-function renderRecordDays(today) {
-  const dates = [...new Set([
-    ...state.sessions.filter(session => session.sets.length).map(session => session.date),
-    ...state.skips.map(skip => skip.date), ...state.body.map(entry => entry.date)
-  ])].sort((a, b) => b.localeCompare(a));
+function renderCalendar(today, dates) {
   const latest = today.slice(0, 7);
   const oldest = [dates.at(-1)?.slice(0, 7) ?? latest, latest].sort()[0];
   const shown = calendarMonth && calendarMonth >= oldest && calendarMonth <= latest ? calendarMonth : latest;
@@ -3060,48 +3065,223 @@ function renderRecordDays(today) {
   }
   calendar.append(heading, grid);
   view.append(calendar);
+  const sessions = state.sessions.filter(session => session.date.startsWith(shown));
+  const byPart = new Map();
+  const best = new Map();
+  const exercises = new Map(state.exercises.map(ex => [ex.id, ex]));
+  let reps = 0, seconds = 0, count = 0;
+  const daily = new Map();
+  for (const session of sessions) {
+    if (!daily.has(session.date)) daily.set(session.date, new Map());
+    const totals = daily.get(session.date);
+    for (const set of session.sets) {
+      const ex = exercises.get(set.exerciseId);
+      count++;
+      byPart.set(ex.part, (byPart.get(ex.part) ?? 0) + 1);
+      if (ex.type === 'time') seconds += set.sec;
+      else reps += set.reps;
+      const amount = (totals.get(ex) ?? 0) + value(ex, set);
+      totals.set(ex, amount);
+      best.set(ex, Math.max(best.get(ex) ?? 0, amount));
+    }
+  }
+  if (!count) return;
+  const report = element('section', '', 'trend monthly');
+  report.append(element('b', month.month + '月の合計　' + count + 'セット'),
+    element('p', [reps && reps + '回', seconds && seconds + '秒'].filter(Boolean).join(' ・ ')));
+  for (const [part, amount] of byPart) {
+    const bar = element('progress');
+    bar.max = count;
+    bar.value = amount;
+    bar.setAttribute('aria-label', part);
+    report.append(element('span', part + '　' + amount + 'セット'), bar);
+  }
+  report.append(element('b', '1日の合計が最も多かった記録'));
+  for (const [ex, amount] of best) {
+    const row = element('div', '', 'compare-head');
+    row.append(element('span', ex.name), element('strong', amount + (ex.type === 'time' ? '秒' : '回')));
+    report.append(row);
+  }
+  view.append(report);
+}
 
+function comparisonTable(ex, sets, before, labels = ['今回', '前回']) {
+  const { total, previous, delta, changes } = compareSets(ex, sets, before);
+  const box = element('div', '', 'comparison');
+  const unit = ex.type === 'time' ? '秒' : '回';
+  const loads = new Set([...sets, ...before].map(set => loadText(ex, set)));
+  const shared = loads.size === 1 ? loadText(ex, sets[0]) : '';
+  const bar = element('div', '', 'compare-head');
+  const change = !before.length ? '初回' : delta !== null ? signed(delta) + unit :
+    sets.length !== before.length ? 'セット数変更' : '負荷変更';
+  bar.append(element('span', shared || (loads.size > 1 ? 'セット別の負荷' : ex.type === 'time' ? '時間' : '自重')),
+    element('strong', change, delta > 0 ? 'gain' : ''));
+  const scroll = element('div', '', 'matrix');
+  const table = element('table');
+  const width = Math.max(sets.length, before.length);
+  const heading = table.insertRow();
+  heading.append(element('th', unit));
+  for (let i = 0; i < width; i++) heading.append(element('th', (i + 1) + 'set'));
+  heading.append(element('th', '合計'));
+  for (const [index, list] of [sets, before].entries()) {
+    if (!list.length) continue;
+    const row = table.insertRow();
+    row.append(element('th', labels[index]));
+    for (let i = 0; i < width; i++) {
+      const cell = row.insertCell();
+      cell.textContent = list[i] ? String(value(ex, list[i])) : '—';
+      if (!index && changes[i] > 0) cell.className = 'gain';
+      if (loads.size > 1 && list[i]) cell.append(element('small', loadText(ex, list[i])));
+    }
+    const amount = row.insertCell();
+    amount.textContent = String(index ? previous : total);
+    if (!index && currentMode === 'summary') countUp(amount);
+  }
+  scroll.append(table);
+  box.append(bar, scroll);
+  return box;
+}
+
+
+function recordSelect(label, options, selected, update) {
+  const select = element('select');
+  select.setAttribute('aria-label', label);
+  for (const [id, text] of options) select.append(new Option(text, id, false, id === selected));
+  select.onchange = () => {
+    update(select.value);
+    render();
+    view.scrollTop = 0;
+  };
+  return select;
+}
+
+function openTrend(id) {
+  trendId = id;
+  trendPeriod = '';
+  view.querySelector('.seg [data-view="exercise"]').click();
+}
+
+function renderTrend(exercises) {
+  const ex = exercises.find(item => item.id === trendId) ?? exercises[0];
+  if (!ex) {
+    view.append(element('p', '種目の記録がありません。', 'k'));
+    if (state.body.length) view.append(action('体重の推移を見る', () => go('detail', { id: 'body', from: 'records' }), 'pill'));
+    return;
+  }
+  trendId = ex.id;
+  const tools = element('div', '', 'record-tools');
+  tools.append(recordSelect('種目', exercises.map(item => [item.id, item.name]), trendId, id => trendId = id),
+    recordSelect('期間', [['', '全期間'], ['4', '直近4回'], ['12', '直近12回']], trendPeriod, v => trendPeriod = v));
+  const days = new Map();
+  for (const session of state.sessions) {
+    const sets = session.sets.filter(set => set.exerciseId === ex.id);
+    if (sets.length) days.set(session.date, [...(days.get(session.date) ?? []), ...sets]);
+  }
+  const entries = [...days.keys()].sort().slice(-Number(trendPeriod)).map(date => {
+    const sets = days.get(date);
+    return { date, value: compareSets(ex, sets, []).total, others: [], load: load(state, ex, sets[0]) };
+  });
+  const chart = element('div', '', 'trend');
+  chart.append(element('b', ex.type === 'time' ? '合計時間（秒）' : '合計回数'),
+    growthChart(entries, ex, localDate(new Date())),
+    action('1セット目の推移・記録の編集 ›', () => go('detail', { id: ex.id, from: 'records' }), 'pill'));
+  view.append(tools, chart);
+  const scroll = element('div', '', 'matrix trend-list');
+  const table = element('table');
+  const head = table.insertRow();
+  const width = Math.max(...entries.map(({date}) => days.get(date).length));
+  head.append(element('th', '日付'));
+  for (let i = 0; i < width; i++) head.append(element('th', (i + 1) + 'set'));
+  head.append(element('th', '合計'));
+  for (const { date, value: total } of entries.reverse()) {
+    const row = table.insertRow();
+    const stamp = element('th', date.slice(5).replace('-', '/'));
+    stamp.prepend(element('small', date.slice(0, 4)));
+    row.append(stamp);
+    const sets = days.get(date);
+    for (let i = 0; i < width; i++) {
+      const cell = row.insertCell();
+      cell.textContent = sets[i] ? String(value(ex, sets[i])) : '—';
+      if (sets[i] && loadText(ex, sets[i])) cell.append(element('small', loadText(ex, sets[i])));
+    }
+    row.insertCell().textContent = String(total);
+  }
+  scroll.append(table);
+  view.append(scroll);
+}
+
+function renderHistory(dates, exercises) {
+  if (!exercises.some(item => item.id === recordFilter)) recordFilter = '';
+  const months = [...new Set(dates.map(date => date.slice(0, 7)))];
+  if (!months.includes(recordMonth)) recordMonth = '';
+  const tools = element('div', '', 'record-tools');
+  tools.append(recordSelect('月', [['', '全期間'], ...months.map(m => [m, m.replace('-', '年') + '月'])],
+    recordMonth, v => recordMonth = v),
+    recordSelect('種目で絞り込む', [['', '全種目'], ...exercises.map(ex => [ex.id, ex.name])],
+      recordFilter, v => recordFilter = v));
+  view.append(tools, element('p', '種目をタップで前回比較、日付をタップで編集', 'record-tip'));
   let previousMonth;
   for (const date of dates) {
-    if (date.slice(0, 7) !== previousMonth) {
-      view.append(element('p', Number(date.slice(5, 7)) + '月', 'mo'));
-      previousMonth = date.slice(0, 7);
-    }
+    if (!date.startsWith(recordMonth)) continue;
     const sessions = state.sessions.filter(session => session.date === date);
     const sets = sessions.flatMap(session => session.sets);
-    const ids = [...new Set(sets.map(set => set.exerciseId))];
+    const ids = [...new Set(sets.map(set => set.exerciseId))].filter(id => !recordFilter || id === recordFilter);
+    if (recordFilter && !ids.length) continue;
+    const month = date.slice(0, 7);
+    if (month !== previousMonth) {
+      view.append(element('p', month.slice(0, 4) + '年' + Number(month.slice(5)) + '月', 'mo'));
+      previousMonth = month;
+    }
     const skips = state.skips.filter(skip => skip.date === date);
     const body = state.body.find(entry => entry.date === date);
     const day = new Date(date + 'T12:00:00');
     const weekday = '日月火水木金土'[day.getDay()];
-    const row = action('', () => recordDay(date), ids.length ? 'dc' : 'rest');
-    row.dataset.date = date;
-    if (ids.length) {
-      const stamp = element('div', '', 'dd');
-      stamp.append(element('span', String(day.getDate()), 'num'), element('small', weekday));
-      const content = element('div');
-      content.append(element('div', ids.length + '種目 ・ ' + sets.length + 'セット' +
-        (sessions.some(session => session.light) ? ' ・ 軽め' : '') +
-        (skips.length ? ' ・ 休み' : ''), 'top'));
-      const list = element('ul');
-      for (const id of ids) {
-        const ex = state.exercises.find(ex => ex.id === id);
-        const item = element('li');
-        const numbers = element('span', '', 'v');
-        appendSetHistory(numbers, ex, sets.filter(set => set.exerciseId === id), false, true);
-        item.append(element('span', ex.name), numbers);
-        list.append(item);
-      }
-      content.append(list);
-      const note = sessions.find(session => session.note)?.note;
-      if (note) content.append(element('p', note.split(/\r?\n/)[0], 'memo'));
-      row.append(stamp, content);
-    } else {
+    if (!ids.length) {
+      const row = action('', () => recordDay(date), 'rest');
+      row.dataset.date = date;
       row.append(element('span', String(day.getDate()), 'num'),
         document.createTextNode(weekday + ' ・ ' + (skips.length
           ? skips.map(skip => '休み（' + skip.reason + '）').join(' ・ ')
           : '体重 ' + body.kg.toFixed(1) + 'kg')));
+      view.append(row);
+      continue;
     }
+    const row = element('section', '', 'dc');
+    row.dataset.date = date;
+    const edit = action('', () => recordDay(date), 'edit-date');
+    const stamp = element('span', '', 'dd');
+    stamp.append(element('span', String(day.getDate()), 'num'), element('small', weekday));
+    edit.append(stamp, element('span', ids.length + '種目 ・ ' +
+      sets.filter(set => ids.includes(set.exerciseId)).length + 'セット' +
+      (sessions.some(session => session.light) ? ' ・ 軽め' : '') +
+      (skips.length ? ' ・ 休み' : ''), 'top'), element('span', '編集 ›'));
+    row.append(edit);
+    const cap = element('div', '', 'history-grid cap');
+    for (const title of ['種目', '負荷', '1set', '2set', '3set']) cap.append(element('span', title));
+    row.append(cap);
+    for (const id of ids) {
+      const ex = exercises.find(item => item.id === id);
+      const list = sets.filter(set => set.exerciseId === id);
+      const details = element('details');
+      const summary = element('summary', '', 'history-grid');
+      const same = list.every(set => loadText(ex, set) === loadText(ex, list[0]));
+      summary.append(element('span', ex.name), element('small', same ?
+        loadText(ex, list[0]) || (ex.type === 'time' ? '秒' : '自重') : '複数'));
+      for (let i = 0; i < 3; i++) summary.append(element('span', list[i] ? String(value(ex, list[i])) : '—'));
+      summary.append(element('small', list.length > 3 ? '+' + (list.length - 3) : '⌄'));
+      details.append(summary);
+      details.ontoggle = () => {
+        if (!details.open || details.children.length > 1) return;
+        const [prev] = recent(state, id, date, 1);
+        details.append(comparisonTable(ex, list, prev?.sets.filter(set => set.exerciseId === id) ?? [],
+          ['今回', prev?.date.slice(5).replace('-', '/')]),
+          action('この種目の推移を見る ›', () => openTrend(id), 'trend-link'));
+      };
+      row.append(details);
+    }
+    const note = sessions.find(session => session.note)?.note;
+    if (note) row.append(element('p', note.split(/\r?\n/)[0], 'memo'));
     view.append(row);
   }
+  if (!previousMonth) view.append(element('p', '該当する記録がありません', 'record-tip'));
 }

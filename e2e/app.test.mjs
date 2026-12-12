@@ -104,11 +104,9 @@ async function leaveTraining(page) {
 }
 
 async function principles(page) {
-  // the BREAK!/BEST! shout shakes .app for a moment; measure the resting layout
-  await page.waitForFunction(() => !document.querySelector('.app.shake'));
   assert.deepEqual(await page.$$eval('button, a[href], select, input, textarea, [role=slider]', elements =>
     elements.filter(element => !element.closest('.press, dialog.sheet, .slab, .tabs, #toast button') &&
-      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv'))
+      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv, .see .record-tools'))
       .map(element => element.outerHTML)), []);
   const size = await page.evaluate(() => {
     const tabs = document.querySelector('.tabs');
@@ -178,6 +176,7 @@ test('paper/slab principles hold on both phone sizes, modes, editors and open sh
     await principles(page);
     await leaveTraining(page);
     await tab(page, '記録').click();
+    await page.locator('.seg [data-view=analysis]').click();
     await principles(page);
     await page.locator('.xc').first().click();
     await principles(page);
@@ -436,6 +435,7 @@ test('horizontal swipes move between the five tabs and the exercises in training
   }
   assert.equal(await page.evaluate(() => window.history.state?.depth ?? 0), 0);
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc').first().click();
   const name = await page.textContent('.exname');
   for (const dx of [-100, 100]) {
@@ -520,7 +520,7 @@ test('back first closes a sheet on home, records and settings', async () => {
   await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 0);
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'today');
   await tab(page, '記録').click();
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   await page.evaluate(() => window.history.back());
   await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 0);
@@ -1122,6 +1122,7 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
   data.sessions[2].light = true;
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   assert.equal(await page.textContent('.h1'), '記録');
   const recorded = new Set(data.sessions.flatMap(session => session.sets.map(set => set.exerciseId)));
   assert.deepEqual(await page.locator('.xc').evaluateAll(rows => rows.map(row => row.dataset.exerciseId)),
@@ -1236,6 +1237,7 @@ test('body item shows daily points, seven-day average and four-week difference',
   const data = fixture();
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   const today = localDate(new Date());
   const previous = new Date(today + 'T12:00:00');
   previous.setDate(previous.getDate() - 28);
@@ -1271,6 +1273,7 @@ test('one actual first set is drawn as a point and has no miniature line', async
   const { page, errors, close } = await open({ data });
   assert.equal(await page.locator('.ln[data-exercise-id=e1] .mini path').count(), 0);
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   const card = page.locator('.xc[data-exercise-id=e1]');
   assert.equal(await card.locator('.few').textContent(), '記録 1回 ・ 4回から線で伸びを描く');
   assert.equal(await card.locator('.spark').count(), 0);
@@ -1289,6 +1292,7 @@ test('records empty state keeps its explanation while unread posts belong to the
   data.body = [];
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   assert.equal(await page.textContent('.h1'), '記録');
   assert.equal(await page.textContent('.empty b'), 'まだ記録がありません');
   assert.equal(await page.textContent('.empty p'), '1回トレーニングすると、ここに種目ごとの伸びが階段で出ます。');
@@ -1315,10 +1319,10 @@ test('day sheets edit sets and notes, delete and undo sets, and confirm session 
   const date = data.sessions.at(-1).date;
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
     await page.setViewportSize(size);
-    await page.locator('.dc[data-date="' + date + '"]').click();
+    await page.locator('.dc[data-date="' + date + '"] .edit-date').click();
     const token = await page.evaluate(() => window.history.state.sheet);
     await principles(page);
     await sheet(page).locator('.row').first().click();
@@ -1332,7 +1336,7 @@ test('day sheets edit sets and notes, delete and undo sets, and confirm session 
     await sheet(page).getByLabel('メモ', { exact: true }).fill('今日は軽い');
     await closeSheet(page);
   }
-  await page.locator('.dc[data-date="' + date + '"]').click();
+  await page.locator('.dc[data-date="' + date + '"] .edit-date').click();
   assert.equal(await sheet(page).getByLabel('メモ', { exact: true }).inputValue(), '今日は軽い');
   const before = (await stored(page)).sessions.find(s => s.date === date).sets;
   await sheet(page).locator('.row').first().click();
@@ -1502,6 +1506,7 @@ test('records day rows edit in the same sheet, restore positions and expire inli
   const { page, errors, close } = await open({ data });
   await page.clock.install();
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e1]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
   const token = await page.evaluate(() => window.history.state.sheet);
@@ -1548,6 +1553,7 @@ test('deleting the only set removes the empty session and undo restores its posi
   const original = structuredClone(data.sessions);
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e1]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
   await sheet(page).locator('.row').click();
@@ -1578,6 +1584,7 @@ test('band and weight edits save loads and history groups values by load', async
   assert.equal((await stored(page)).sessions.at(-1).sets[0].bandId, 'r');
   await leaveTraining(page);
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e2]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
   await sheet(page).locator('.row').first().click();
@@ -1643,8 +1650,9 @@ test('up suggests the next band without changing the load and compares completed
     assert.equal(clearCount(saved, 'e2'), before);
     assert.equal(feed(saved, localDate(new Date())).some(item => item.kind === 'clear'), false);
     await press(page, '休憩を終える').click();
-    assert.equal(await page.locator('.slot b').textContent(), '前回20回以上');
-    assert.equal(await page.locator('.slot small').textContent(), '黒を検討');
+    assert.equal(await page.locator('.slot b').textContent(), '2セット目の目標');
+    assert.equal(await page.locator('.slot > .num').textContent(), '13');
+    assert.equal(await page.locator('.slot small').textContent(), '合計突破まで ' + (13 - diff) + '回');
     await leaveTraining(page);
     assert.match(await page.textContent('.see'), /バンドロウ/);
     assert.deepEqual(errors, []);
@@ -1688,6 +1696,7 @@ test('changing the first-set load gives a new-load result and is excluded from b
     await press(page, 'ホームへ').click();
     await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
     await tab(page, '記録').click();
+    await page.locator('.seg [data-view=analysis]').click();
     await page.locator('.xc[data-exercise-id=e2]').click();
     const today = localDate(new Date());
     assert.equal(await page.locator('.hist .r[data-date="' + today + '"] .v b').count(), 0);
@@ -1839,6 +1848,7 @@ test('failed set edits and deletions keep the current sheet and saved record unt
       await page.locator('.sets .done').click();
     } else {
       await tab(page, '記録').click();
+      await page.locator('.seg [data-view=analysis]').click();
       await page.locator('.xc[data-exercise-id=e1]').click();
       await page.locator('.hist .r').first().click();
       await sheet(page).locator('.row').first().click();
@@ -1965,19 +1975,19 @@ test('by-day records include training, light, rest and body-only dates and remem
   await page.setViewportSize({ width: 360, height: 760 });
   await tab(page, '記録').click();
   assert.equal(await pill(page, '日付から探す').count(), 0);
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   const expected = [...new Set([...data.sessions.map(s => s.date),
     ...data.skips.map(s => s.date), ...data.body.map(b => b.date)])].sort().reverse();
   assert.deepEqual(await page.locator('.dc, .rest').evaluateAll(rows => rows.map(row => row.dataset.date)), expected);
   const latest = page.locator('.dc[data-date="' + data.sessions.at(-1).date + '"]');
   assert.equal(await latest.locator('.top').textContent(), '3種目 ・ 6セット ・ 軽め');
-  assert.deepEqual(await latest.locator('li > span:first-child').allTextContents(),
+  assert.deepEqual(await latest.locator('summary > span:first-child').allTextContents(),
     ['腕立て伏せ', 'バンドロウ', 'プランク']);
-  assert.equal(await latest.locator('li .v small').textContent(), '黒');
-  assert.match(await latest.locator('li .v').last().textContent(), /秒$/);
+  assert.equal(await latest.locator('summary small').nth(2).textContent(), '黒');
+  assert.match(await latest.locator('summary').last().textContent(), /秒/);
   const restRow = page.locator('.dc[data-date="' + data.skips[0].date + '"]');
   assert.equal(await restRow.locator('.top').textContent(), '3種目 ・ 6セット ・ 休み');
-  await restRow.click();
+  await restRow.locator('.edit-date').click();
   assert.ok((await sheet(page).textContent()).includes('休み（風邪）'));
   await closeSheet(page);
   const bodyRow = page.locator('.rest[data-date="' + bodyOnly.date + '"]');
@@ -1990,9 +2000,9 @@ test('by-day records include training, light, rest and body-only dates and remem
   await principles(page);
   await page.reload();
   await tab(page, '記録').click();
-  assert.equal(await page.locator('.seg .on').textContent(), '日ごと');
+  assert.equal(await page.locator('.seg .on').textContent(), '履歴');
   assert.equal(await page.locator('.dc, .rest').count(), expected.length);
-  await page.locator('.seg').getByRole('button', { name: '種目ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '分析', exact: true }).click();
   assert.equal(await page.locator('.heat i').count(), 12);
   assert.ok(await page.locator('.xc').count());
   assert.deepEqual(errors, []);
@@ -2003,7 +2013,7 @@ test('past-day entry creates no empty session and adds, edits and repeats sets o
   data.sessions = [];
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   const yesterday = new Date();
   yesterday.setDate(yesterday.getDate() - 1);
@@ -2034,7 +2044,7 @@ test('past-day entry creates no empty session and adds, edits and repeats sets o
   await sheet(page).getByRole('button', { name: '保存', exact: true }).click();
   assert.deepEqual((await stored(page)).sessions[0].sets.map(set => set.reps), [23, 17]);
   await closeSheet(page);
-  assert.equal(await page.locator('.dc[data-date="' + date + '"] li .v').textContent(), '23・17');
+  assert.equal(await page.locator('.dc[data-date="' + date + '"] summary > span:not(:first-child)').allTextContents().then(v => v.slice(0,2).join('・')), '23・17');
   await principles(page);
   assert.deepEqual(errors, []);
   await close();
@@ -2044,7 +2054,7 @@ test('failed past-day additions keep the picker open and create no session', asy
   data.sessions = [];
   const { page, errors, close } = await open({ data });
   await tab(page, '記録').click();
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   await sheet(page).getByRole('button', { name: '決定', exact: true }).click();
   await sheet(page).getByRole('button', { name: '＋ 種目を足す', exact: true }).click();
@@ -2073,6 +2083,7 @@ test('body rows fill the paper, edit kg while retaining waist, delete without co
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 360, height: 760 });
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=body]').click();
   assert.deepEqual(await page.locator('.bl').evaluateAll(rows => rows.map(row => row.dataset.date)),
     data.body.map(entry => entry.date).sort().reverse());
@@ -2129,12 +2140,12 @@ test('summary shows each exercise and its actual previous sets, PR badges and fi
   const rows = page.locator('.sumrow');
   assert.equal(await rows.count(), 2);
   assert.equal(await rows.nth(0).locator('.n').textContent(), '腕立て伏せ自己ベスト突破');
-  assert.equal(await rows.nth(0).locator('.tot').first().textContent(), '合計 200回');
+  assert.equal(await rows.nth(0).locator('tr').nth(1).locator('td').last().textContent(), '200');
   assert.equal(await rows.nth(0).locator('.lv').count(), 1);
-  assert.equal(await rows.nth(0).locator('.t').textContent(), '200');
+  assert.equal(await rows.nth(0).locator('td').first().textContent(), '200');
   const previous = data.sessions.at(-1).sets.filter(set => set.exerciseId === 'e1').map(set => set.reps).join(' ・ ');
-  assert.equal(await rows.nth(0).locator('.p').textContent(), '前回 ' + previous);
-  assert.equal(await rows.nth(1).locator('.p').textContent(), '初回');
+  assert.equal(await rows.nth(0).locator('tr').last().locator('td').allTextContents().then(v => v.slice(0,-1).join(' ・ ')), previous);
+  assert.equal(await rows.nth(1).locator('.compare-head strong').textContent(), '初回');
   assert.equal(await rows.nth(1).locator('em').count(), 0);
   assert.doesNotMatch(await page.textContent('.see'), /合計回数|前回より|ライン突破/);
   await principles(page);
@@ -2158,8 +2169,8 @@ test('summary compares totals only when the set count and the load match the pre
     }
     await finishTraining(page);
     const row = page.locator('.sumrow');
-    assert.equal(await row.locator('.t').textContent(), count === 3 ? '11 ・ 8 ・ 6' : '11');
-    assert.equal(await row.locator('.tot').first().textContent(), count === 3 ? '合計 25回 ＋1' : '合計 11回');
+    assert.equal(await row.locator('tr').nth(1).locator('td').allTextContents().then(v => v.slice(0,count).join(' ・ ')), count === 3 ? '11 ・ 8 ・ 6' : '11');
+    assert.equal(await row.locator('.compare-head strong').textContent(), count === 3 ? '＋1回' : 'セット数変更');
     assert.equal(await row.locator('.lv').textContent(), 'ライン 11 を突破');
     assert.equal(await row.locator('.stamp').textContent(), '突破');
     assert.deepEqual(errors, []);
@@ -2260,7 +2271,7 @@ test('exercise list jumps, shows completion and adds at the end; all planned wor
   await close();
 });
 
-test('instant PR requires more than the same-load maximum and takes priority over the line result', async () => {
+test('instant PR requires more than the same-load maximum and shares the BREAK animation with the line result', async () => {
   for (const [bandId, reps, best] of [['r', 18, false], ['r', 19, true], ['k', 19, false]]) {
     const data = fixture();
     data.sessions = [{ ...data.sessions.at(-1), sets: [
@@ -2286,9 +2297,9 @@ test('instant PR requires more than the same-load maximum and takes priority ove
       best ? '自己ベスト' : bandId === 'k' ? '新しい負荷' : '突破');
     assert.equal(await page.locator('.shoutfx').count(), bandId === 'k' ? 0 : 1);
     if (bandId === 'r') {
-      assert.equal(await page.locator('.shoutfx').textContent(), best ? 'BEST!' : 'BREAK!');
-      assert.equal(await page.locator('.shoutfx.pr').count(), best ? 1 : 0);
-      await page.clock.runFor(1600);
+      assert.equal(await page.locator('.shoutfx svg').getAttribute('aria-label'), 'BREAK!');
+      assert.equal((await page.locator('.shoutfx b').textContent()).includes('自己ベスト'), best);
+      await page.clock.runFor(2200);
       assert.equal(await page.locator('.shoutfx').count(), 0);
     }
     if (best) {
@@ -2647,6 +2658,7 @@ test('part badges and training figures highlight each part with the matching fro
     await checkFigure(badge.locator('svg'), ex.part);
   }
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   for (const ex of data.exercises) {
     await checkFigure(page.locator('.xc[data-exercise-id="' + ex.id + '"] .xh > .pi svg'), ex.part);
   }
@@ -2687,6 +2699,7 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
     await page.clock.setFixedTime(now);
     await page.reload();
     await tab(page, '記録').click();
+    await page.locator('.seg [data-view=analysis]').click();
     assert.equal(await page.locator('.seg + .bm2 > .k').textContent(), '今週の部位（セット数）');
     const expected = Object.fromEntries(parts.map(part => [part, 0]));
     for (const session of data.sessions.filter(session =>
@@ -2717,7 +2730,7 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
       nodes.map(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height])),
       [[38, 60], [38, 60]]);
     await principles(page);
-    await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+    await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
     assert.equal(await page.locator('.bm2').count(), 0);
     assert.deepEqual((await stored(page)).sessions, data.sessions);
     assert.deepEqual(errors, []);
@@ -2945,6 +2958,7 @@ test('exercise cards show actual loads, first sets, lines, deltas and load-up ma
   await page.clock.setFixedTime(now);
   await page.reload();
   await tab(page, '記録').click();
+  await page.locator('.seg [data-view=analysis]').click();
   for (const ex of data.exercises) {
     const card = page.locator('.xc[data-exercise-id="' + ex.id + '"]');
     assert.equal(await card.locator('.xh b').textContent(), ex.name);
@@ -3000,6 +3014,7 @@ test('sparse exercise and body cards show counts without lines and omit absent d
     await page.clock.setFixedTime(now);
     await page.reload();
     await tab(page, '記録').click();
+    await page.locator('.seg [data-view=analysis]').click();
     assert.deepEqual(await page.locator('.xc .few').allTextContents(),
       Array(2).fill('記録 ' + count + '回 ・ 4回から線で伸びを描く'));
     assert.equal(await page.locator('.xc .spark, .xc .xp em').count(), 0);
@@ -3034,9 +3049,10 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
   await page.clock.setFixedTime(now);
   await page.reload();
   await tab(page, '記録').click();
-  await page.locator('.seg').getByRole('button', { name: '日ごと', exact: true }).click();
+  await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   assert.equal(await page.locator('.rhead .pill.add').textContent(), '＋ 過去の日');
   assert.equal(await page.locator('.see > .quick').count(), 0);
+  await page.locator('.seg [data-view=analysis]').click();
   assert.equal(await page.locator('.cal .mh b').textContent(), '2026年10月');
   assert.equal(await page.locator('.cal .mh span').textContent(), 'やった日 1 ・ 休み 1');
   assert.deepEqual(await page.locator('.cal .w').allTextContents(), [...'月火水木金土日']);
@@ -3054,15 +3070,19 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
   assert.equal(await page.locator('.cal [data-date="2026-10-26"]').getAttribute('class'), 'd t');
   assert.equal(await page.locator('.cal [data-date="2026-10-22"]').getAttribute('class'), 'r');
   assert.equal(await page.locator('.cal [data-date="2026-10-23"]').getAttribute('class'), '');
-  assert.deepEqual(await page.locator('.mo').allTextContents(), ['10月', '9月']);
+  await page.locator('.seg [data-view=day]').click();
+  assert.deepEqual(await page.locator('.mo').allTextContents(), ['2026年10月', '2026年9月']);
   const today = page.locator('.dc[data-date="2026-10-26"]');
   assert.equal(await today.locator('.dd .num').textContent(), '26');
   assert.equal(await today.locator('.dd small').textContent(), '月');
   assert.equal(await today.locator('.top').textContent(), '3種目 ・ 5セット ・ 軽め ・ 休み');
-  assert.deepEqual(await today.locator('li .v').allTextContents(), ['15kg13・10 ・ 10kg7', '黒12', '30秒']);
-  assert.deepEqual(await today.locator('li .v small').allTextContents(), ['15kg', '10kg', '黒']);
+  assert.deepEqual(await today.locator('summary small:first-of-type').allTextContents(), ['複数', '黒', '秒']);
+  await today.locator('summary').first().click();
+  await today.locator('.comparison').waitFor();
+  assert.deepEqual(await today.locator('.comparison td small').allTextContents().then(a => a.slice(0,3)),
+    ['15kg','15kg','10kg']);
   assert.equal(await today.locator('.memo').textContent(), '最初の行');
-  await today.click();
+  await today.locator('.edit-date').click();
   assert.equal(await sheet(page).getByLabel('メモ', { exact: true }).inputValue(), '最初の行\n次の行');
   await closeSheet(page);
   const rest = page.locator('.rest[data-date="2026-10-22"]');
@@ -3081,6 +3101,52 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
     assert.equal(await page.locator('.see').evaluate(node => node.scrollWidth > node.clientWidth), false);
   }
   assert.deepEqual(await stored(page), data);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('BREAK celebrates the line alongside a personal best, then set and total gains', async () => {
+  const data = fixture();
+  data.sessions = [{ id: 'old', date: '2026-01-05', light: false, note: '',
+    sets: [11, 9, 8].map(reps => ({ exerciseId: 'e1', reps })) }];
+  const { page, errors, close } = await open({ data,
+    extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] } } });
+  await press(page, '始める').click();
+  for (const [i, reps] of [12, 10, 8].entries()) {
+    await page.locator('.counter .num').click();
+    await page.locator('.counter input').fill(String(reps));
+    await complete(page);
+    const fx = page.locator('.shoutfx');
+    assert.equal(await fx.locator('svg').getAttribute('aria-label'), 'BREAK!');
+    assert.equal(await fx.getAttribute('data-level'), String(i + 1));
+    assert.match(await fx.textContent(), [/ライン突破.*自己ベスト/, /2セット目より ＋1回/, /合計 30回（＋2回）/][i]);
+    await press(page, '休憩を終える').click();
+    assert.equal(await fx.count(), 0);
+  }
+  await finishTraining(page);
+  assert.equal(await page.locator('.comparison strong').textContent(), '＋2回');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('history expands in place, filters, and opens daily totals without changing saved sets', async () => {
+  const data = fixture();
+  const { page, errors, close } = await open({ data });
+  await tab(page, '記録').click();
+  assert.equal(await page.locator('.seg .on').textContent(), '履歴');
+  await page.getByLabel('種目で絞り込む').selectOption('e1');
+  await page.locator('summary').first().click();
+  await page.waitForSelector('.dc .comparison');
+  assert.equal(await page.locator('.dc .comparison tr').count(), 3);
+  await page.locator('.trend-link').click();
+  assert.equal(await page.locator('.seg .on').textContent(), '種目別');
+  await page.getByLabel('期間').selectOption('4');
+  assert.equal(await page.locator('.trend-list tr').count(), 5);
+  assert.equal(await page.locator('.trend-list tr').nth(1).locator('td').last().textContent(), '48');
+  await page.locator('[data-view=analysis]').click();
+  if (!await page.locator('.monthly').count()) await page.getByRole('button', {name: '前の月'}).click();
+  await page.waitForSelector('.monthly');
+  assert.deepEqual((await stored(page)).sessions, data.sessions);
   assert.deepEqual(errors, []);
   await close();
 });

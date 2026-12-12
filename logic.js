@@ -776,3 +776,17 @@ export function carryLoad(ex, sets, cursor) {
     if (ex.type === 'band') next.bandId = sets[cursor].bandId;
   }
 }
+
+// 同じ位置のセットは同じ負荷で比較。合計は全セットの条件が揃う場合のみ。
+export function compareSets(ex, sets, before) {
+  const sum = list => list.reduce((n, set) => n + value(ex, set), 0);
+  const same = (set, i) => Boolean(before[i]) &&
+    (ex.type !== 'weight' || set.kg === before[i].kg) &&
+    (ex.type !== 'band' || set.bandId === before[i].bandId);
+  const changes = sets.map((set, i) => same(set, i)
+    ? value(ex, set) - value(ex, before[i]) : null);
+  const total = sum(sets);
+  const delta = sets.length && sets.length === before.length && sets.every(same)
+    ? total - sum(before) : null;
+  return { total, previous: sum(before), changes, delta };
+}

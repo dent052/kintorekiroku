@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  localDate, value, load, recent, top, firstSet, history, line, lineResult, lineText, prefill, rows,
+  compareSets, localDate, value, load, recent, top, firstSet, history, line, lineResult, lineText, prefill, rows,
   prKind, isStageUp, sessionEvents, totals,
   weekStart, weekStats, calendar, totalDays, feed, mergeFeed, bodyAvg7, consultText,
   parseImport, toBase64Utf8, parsePosts, lineHistory, clearCount, weekHeat, menuExercises,
@@ -1473,4 +1473,19 @@ test('nudge posts are kept and counted as unread coach posts', () => {
   const nudge = { id: '2026-11-12-nudge', at: '2026-11-12T17:40:00+09:00', kind: 'nudge', text: '今夜のメニュー' };
   assert.deepEqual(parsePosts(JSON.stringify([nudge])), [nudge]);
   assert.deepEqual(unreadPosts([nudge], []), [nudge]);
+});
+
+test('set comparisons keep position, load, count and units separate', () => {
+  const before = [10, 9, 8].map(reps => ({ reps, kg: 60 }));
+  const sets = [11, 10, 7].map(reps => ({ reps, kg: 60 }));
+  const weight = ex({ type: 'weight' });
+  assert.deepEqual(compareSets(weight, sets, before),
+    { changes: [1, 1, -1], total: 28, previous: 27, delta: 1 });
+  assert.equal(compareSets(weight, sets.slice(0, 2), before).delta, null);
+  sets[1].kg = 55;
+  assert.deepEqual(compareSets(weight, sets, before).changes, [1, null, -1]);
+  assert.equal(compareSets(weight, sets, before).delta, null);
+  assert.equal(compareSets(ex({ type: 'band' }), [{ bandId: 'a', reps: 15 }],
+    [{ bandId: 'b', reps: 10 }]).delta, null);
+  assert.equal(compareSets(ex({ type: 'time' }), [{ sec: 45 }], [{ sec: 40 }]).delta, 5);
 });
