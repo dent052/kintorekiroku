@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kintore-v8';
+const CACHE_NAME = 'kintore-v9';
 const APP_FILES = [
   './',
   './index.html',
@@ -6,6 +6,7 @@ const APP_FILES = [
   './app.js',
   './break.js',
   './library.js',
+  './card.js',
   './start.svg',
   './logic.js',
   './sw.js',

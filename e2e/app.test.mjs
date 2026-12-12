@@ -3267,3 +3267,40 @@ test('history filters mixed days and loads older entries only on demand', async 
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('summary card saves an aggregate PNG locally and closing it keeps the summary', async () => {
+  const { page, errors, close } = await open({ data: fixture() });
+  await press(page, '始める').click();
+  await complete(page);
+  await finishTraining(page);
+  await page.getByText('記録カード', { exact: true }).click();
+  const modal = sheet(page);
+  assert.match(await modal.locator('canvas').getAttribute('aria-label'), /1種目 1セット/);
+  const [download] = await Promise.all([page.waitForEvent('download'), modal.getByText('画像を保存').click()]);
+  const bytes = fs.readFileSync(await download.path());
+  assert.equal(bytes.subarray(1, 4).toString(), 'PNG');
+  assert.deepEqual([bytes.readUInt32BE(16), bytes.readUInt32BE(20)], [1080, 1350]);
+  await closeSheet(page);
+  assert.equal(await page.locator('.sumrow').count(), 1);
+  await page.getByText('記録カード', { exact: true }).click();
+  await page.goBack();
+  await press(page, 'ホームへ').click();
+  await page.waitForSelector('[data-mode=today]');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('a later set breakthrough survives in the summary and the share card', async () => {
+  const { page, errors, close } = await open({ data: fixture() });
+  await press(page, '始める').click();
+  await complete(page);
+  await press(page, '休憩を終える').click();
+  await press(page, '腕立て伏せ 1回増やす').click();
+  await complete(page);
+  await finishTraining(page);
+  assert.equal(await page.locator('.set-break').textContent(), 'セット突破');
+  await page.locator('.card-open').click();
+  assert.match(await sheet(page).locator('canvas').getAttribute('aria-label'), /突破1種目/);
+  assert.deepEqual(errors, []);
+  await close();
+});

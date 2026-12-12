@@ -1,3 +1,4 @@
+import { workoutCard } from './card.js';
 import { library, starters, searchKey, sameExercise } from './library.js';
 import { burst, closeFx, soundEnabled, toggleSound } from './break.js';
 import {
@@ -392,7 +393,7 @@ window.addEventListener('popstate', event => {
   const open = [...document.querySelectorAll('dialog[open]')].at(-1);
   if (open && open.dataset.historySheet !== next.sheet) open.close();
   if (next.sheet) return;
-  if (!open && currentMode === 'summary') {
+  if (!open && currentMode === 'summary' && next.mode !== 'summary') {
     training = null;
     saveTraining();
   }
@@ -1962,6 +1963,36 @@ function weekStrip(today) {
   return week;
 }
 
+function showWorkoutCard(stats) {
+  const { sheet, content } = homeSheet('記録カード');
+  sheet.classList.add('workout-card');
+  const canvas = workoutCard(stats);
+  const actions = element('div', '', 'card-actions');
+  content.append(canvas, actions);
+  canvas.toBlob(blob => {
+    if (!sheet.open) return;
+    if (!blob) {
+      actions.append(element('p', '画像を作れませんでした。もう一度お試しください'));
+      return;
+    }
+    const name = 'workout-' + stats.date + '.png';
+    const download = element('a', '画像を保存');
+    download.download = name;
+    download.href = URL.createObjectURL(blob);
+    sheet.addEventListener('close', () => URL.revokeObjectURL(download.href), { once: true });
+    actions.append(download);
+    if (!navigator.share || !navigator.canShare) return;
+    const files = [new File([blob], name, { type: 'image/png' })];
+    if (navigator.canShare({ files })) actions.append(action('共有する', async () => {
+      try {
+        await navigator.share({ files });
+      } catch (error) {
+        if (error.name !== 'AbortError') toast('共有できませんでした。画像を保存してお使いください');
+      }
+    }));
+  }, 'image/png');
+}
+
 function renderSummary() {
   const session = trainingSession();
   const day = new Date(training.date + 'T12:00:00');
@@ -1974,6 +2005,12 @@ function renderSummary() {
   view.append(element('p', ids.length + '種目 ・ ' + (session?.sets.length ?? 0) + 'セット ・ 自己ベスト ' +
     new Set(bests).size + '種目', 'work-count'));
   const parts = {};
+  let breaks = 0;
+  if (ids.length) view.append(action('記録カード', () => showWorkoutCard({
+    date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
+    exercises: ids.length, sets: session.sets.length,
+    bests: new Set(bests).size, breaks
+  }), 'pill card-open'));
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
   for (const id of ids) {
@@ -1989,8 +2026,14 @@ function renderSummary() {
     const name = element('p', '', 'n');
     name.append(partBadge(ex.part), element('span', ex.name));
     if (bests.includes(id)) name.append(element('em', '自己ベスト'));
+    const before = previousSetsFor(ex, training.date);
+    const comparison = compareSets(ex, sets, before);
+    const laterBreak = comparison.changes.slice(1).some(change => change > 0) ||
+      (sets.length > 1 && comparison.delta > 0);
+    if (cleared || laterBreak) breaks++;
     if (cleared) name.append(element('span', '突破', 'stamp'));
-    row.append(name, comparisonTable(ex, sets, previousSetsFor(ex, training.date)));
+    else if (laterBreak) name.append(element('span', 'セット突破', 'set-break'));
+    row.append(name, comparisonTable(ex, sets, before));
     if (target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
       const after = line(state, id, localDate(next));
       const verdict = element('div', '', 'cmp ln2');
