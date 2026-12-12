@@ -762,10 +762,10 @@ function addExercises(items, plan) {
     }
     return false;
   }
-  return true;
+  return ids;
 }
 
-function showLibrary(plan) {
+function showLibrary(plan, { count, onAdded } = {}) {
   const { sheet, content } = homeSheet(plan ? '今日の種目を選ぶ' : '種目をまとめて追加');
   sheet.classList.add('library');
   const query = element('input');
@@ -779,8 +779,11 @@ function showLibrary(plan) {
   const typeName = item => exerciseTypes.find(([type]) => type === item.type)[1];
   const choices = library.filter(item => item.type !== 'band' || state.bands.length);
   const commit = action('', () => {
-    if (!chosen.size || !addExercises([...chosen], plan)) return;
-    if (plan) window.addEventListener('popstate', () => startWorkout(false), { once: true });
+    if (!chosen.size) return;
+    const ids = addExercises([...chosen], plan);
+    if (!ids) return;
+    if (plan) window.addEventListener('popstate', () => startWorkout(false, count), { once: true });
+    if (onAdded) onAdded(ids);
     sheet.close();
     if (!plan) {
       render();
@@ -887,7 +890,7 @@ function welcome() {
   starters.forEach(({ title }, index) => tabs.append(action(title, () => change(index), 'pill')));
   change(starterIndex);
   const alternatives = element('div', '', 'welcome-alt');
-  alternatives.append(action('一覧から選ぶ', () => showLibrary(true), 'pill'),
+  alternatives.append(action('一覧から選ぶ', () => showLibrary(true, { count: setCount }), 'pill'),
     action('＋ 新しい種目', () => go('exercise-editor', { addToMenu: true }), 'pill'));
   view.append(brand, hero, heading, tabs, preview, count);
   dock.append(alternatives, begin);
@@ -1085,8 +1088,12 @@ function changeMenu(onSelect) {
   let light = lightToday();
   const { sheet, content } = homeSheet('今日の種目');
   sheet.classList.add('picker');
+  let filter = '';
+  const actions = sheet.querySelector('.dialog-actions');
 
   function draw() {
+    const top = content.querySelector('.menu-options')?.scrollTop ?? 0;
+    actions.querySelector('.go')?.remove();
     content.replaceChildren();
     const chips = element('div', '', 'chips2');
     for (const [name, next] of [
@@ -1105,7 +1112,29 @@ function changeMenu(onSelect) {
       chips.append(button);
     }
     content.append(chips);
-    for (const ex of state.exercises.filter(ex => !ex.archived)) {
+    const options = element('div', '', 'menu-options');
+    content.append(options);
+    const active = state.exercises.filter(ex => !ex.archived);
+    if (active.length >= 8) {
+      const query = element('input');
+      query.type = 'search';
+      query.placeholder = '登録した種目・部位を検索';
+      query.setAttribute('aria-label', query.placeholder);
+      query.value = filter;
+      query.oninput = () => {
+        filter = query.value;
+        applyFilter();
+        options.scrollTop = 0;
+      };
+      content.insertBefore(query, options);
+    }
+    function applyFilter() {
+      const key = searchKey(filter);
+      for (const row of options.querySelectorAll('.check')) {
+        row.hidden = !searchKey(row.querySelector('span').textContent).includes(key);
+      }
+    }
+    for (const ex of active) {
       const checked = selected.includes(ex.id);
       const button = action('', () => {
         if (checked) selected = selected.filter(id => id !== ex.id);
@@ -1124,9 +1153,10 @@ function changeMenu(onSelect) {
         target.kind === 'up' ? target.next + 'へ' :
           'ライン ' + target.value + (ex.type === 'time' ? '秒' : '');
       button.append(mark, name, element('small', detail));
-      content.append(button);
+      options.append(button);
     }
-    content.append(action('＋ 新しい種目を作る', () => {
+    applyFilter();
+    options.append(action('＋ 新しい種目を作る', () => {
       // シートの履歴を戻してから編集画面を積む。
       window.addEventListener('popstate',
         () => go('exercise-editor', { addToMenu: true }), { once: true });
@@ -1157,7 +1187,9 @@ function changeMenu(onSelect) {
       render();
     }, 'go sm');
     done.disabled = !selected.length;
-    content.append(toggle, done);
+    content.append(toggle);
+    actions.append(done);
+    options.scrollTop = top;
   }
 
   draw();
@@ -1960,8 +1992,17 @@ function trainingExercises() {
   });
   content.append(action('＋ 種目を足す', () => {
     content.replaceChildren();
-    for (const ex of state.exercises.filter(item => !item.archived &&
-        !training.entries.some(entry => entry.id === item.id))) {
+    const available = state.exercises.filter(item => !item.archived &&
+      !training.entries.some(entry => entry.id === item.id));
+    content.append(action('一覧から新しい種目を追加', () => {
+      window.addEventListener('popstate', () => showLibrary(false, { onAdded(ids) {
+        training.index = training.entries.length;
+        training.entries.push(...ids.map(id => trainingEntry(id)));
+      } }), { once: true });
+      sheet.close();
+    }, 'addrow'));
+    if (available.length) content.append(element('p', '登録済みの種目', 'dim'));
+    for (const ex of available) {
       content.append(action(ex.name, () => {
         training.entries.push(trainingEntry(ex.id));
         training.index = training.entries.length - 1;

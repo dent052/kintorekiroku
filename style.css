@@ -756,3 +756,19 @@ dialog.stopwatch{text-align:center}
 .trend .chart .selected{stroke:#21375e;stroke-width:2;fill:#fff;r:6px}
 .trend .pill{min-height:44px;padding:6px 10px;font-size:13px}
 .trend-list th:first-child{position:sticky;left:0;background:var(--paper)}
+.sheet.picker[open]{display:flex;flex-direction:column;overflow:hidden}
+.sheet.picker .stack{min-height:0}
+.sheet.picker .chips2{flex-wrap:nowrap;overflow-x:auto;flex:none}
+.sheet.picker .chips2 button{flex:none}
+.menu-options{overflow:auto;overscroll-behavior:contain;min-height:0}
+.menu-options .check,.menu-options .addrow{width:100%;overflow-wrap:anywhere}
+.menu-options .check[hidden]{display:none}
+.sheet.picker input{flex:none;border-radius:10px}
+.sheet.picker input::placeholder{color:#c2cfeb}
+.sheet.picker .dialog-actions .go{flex:1}
+.sheet.picker .toggle,.sheet.picker .dialog-actions{flex:none}
+@media(max-height:480px){
+  .sheet.picker .stack,.sheet.library .stack{overflow:auto}
+  .menu-options,.library-list{flex:none;overflow:visible}
+  .sheet.picker h2,.sheet.library h2{font-size:16px;margin-bottom:4px}
+}

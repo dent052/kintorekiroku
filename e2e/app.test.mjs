@@ -3395,3 +3395,28 @@ test('trend points and arrows navigate by date, avoid comparisons for changed lo
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('library respects initial set count and adds exercises during a workout without losing input', async () => {
+  const { page, errors, close } = await open();
+  await page.getByRole('button', { name: '各3セット' }).click();
+  await press(page, '一覧から選ぶ').click();
+  await sheet(page).getByText('腕立て伏せ', {exact: true}).click();
+  await sheet(page).getByText('1種目で始める').click();
+  await page.waitForSelector('.counter');
+  assert.equal(await page.locator('.sets .r').count(), 3);
+  await press(page, '腕立て伏せ 1回増やす').click();
+  await page.locator('.tr-top .prog').click();
+  await sheet(page).getByText('＋ 種目を足す').click();
+  await sheet(page).getByText('一覧から新しい種目を追加').click();
+  await page.waitForSelector('.library-list');
+  await sheet(page).getByText('スクワット', {exact: true}).click();
+  await sheet(page).getByText('プランク', {exact: true}).click();
+  await sheet(page).getByText('2種目を追加').click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.equal(await page.textContent('.exname'), 'スクワット');
+  await press(page, '◀ 前').click();
+  assert.equal(await page.textContent('.counter .num'), '11');
+  assert.equal((await stored(page)).sessions.length, 0);
+  assert.deepEqual(errors, []);
+  await close();
+});
