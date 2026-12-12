@@ -14,7 +14,7 @@
  * @typedef {{id: string, at: string, text: string}} Message
  * @typedef {{date: string, reason: '風邪'|'疲れ'|'予定'|'その他'}} Skip
  * @typedef {{date: string, kg: number, waist: number|null}} Body
- * @typedef {{restSec: number}} Settings
+ * @typedef {{restSec: number, targetDays?: number}} Settings
  * @typedef {{version: 1, updatedAt: string, exercises: Exercise[], bands: Band[], templates: Template[], sessions: Session[], messages?: Message[], reflections?: Message[], skips: Skip[], body: Body[], settings: Settings}} Data
  */
 

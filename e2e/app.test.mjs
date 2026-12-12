@@ -1149,9 +1149,8 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
         (ex.type === 'time' ? '秒' : '');
     assert.ok(text.startsWith('前回 ' + expected + ' ・ '));
   }
-  assert.equal(await page.locator('.heat i').count(), 12);
-  assert.deepEqual(await page.locator('.heat i').evaluateAll(cells =>
-    cells.map(cell => cell.className)), weekHeat(data, today).map(n => n >= 3 ? 'd' : n ? 'l' : ''));
+  assert.deepEqual(await page.locator('.rhythm-bar').evaluateAll(bars =>
+    bars.map(bar => Number(bar.querySelector('b')?.textContent ?? 0))), weekHeat(data, today));
   assert.equal(await page.locator('.press').evaluate(dock => dock.getBoundingClientRect().height), 0);
 
   for (const id of ['e1', 'e2', 'e3']) {
@@ -1170,7 +1169,7 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
     assert.equal(await page.textContent('.exname'), ex.name);
     assert.equal(await tab(page, '記録').getAttribute('aria-current'), 'page');
     assert.equal(await page.locator('.chart').getAttribute('viewBox'), '0 0 316 175');
-    assert.equal(await page.locator('.heat').count(), 0);
+    assert.equal(await page.locator('.rhythm').count(), 0);
     const circles = await page.locator('.chart circle.first').evaluateAll(nodes =>
       nodes.map(node => ({
         x: Number(node.getAttribute('cx')), y: Number(node.getAttribute('cy')),
@@ -2004,7 +2003,7 @@ test('by-day records include training, light, rest and body-only dates and remem
   assert.equal(await page.locator('.seg .on').textContent(), '履歴');
   assert.equal(await page.locator('.dc, .rest').count(), expected.length);
   await page.locator('.seg').getByRole('button', { name: '分析', exact: true }).click();
-  assert.equal(await page.locator('.heat i').count(), 12);
+  assert.equal(await page.locator('.rhythm-bar').count(), 12);
   assert.ok(await page.locator('.xc').count());
   assert.deepEqual(errors, []);
   await close();

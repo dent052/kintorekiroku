@@ -1259,12 +1259,7 @@ function renderToday() {
   }
 
   const news = element('div', '', 'feed');
-  news.append(element('p', '今週', 'k'));
-  const weekly = weekStats(state, today);
-  const stats = element('div', '', 'week-stats');
-  stats.append(element('b', weekly.days + '日'), element('span',
-    Object.values(weekly.partSets).reduce((sum, n) => sum + n, 0) + 'セット'));
-  news.append(stats, weekStrip(today));
+  weekHeading(news, today);
   const { posts, seen } = coachFeed();
   const [newest] = coachTimeline(state, unreadPosts(posts, seen))
     .filter(item => Object.hasOwn(coachLabels, item.kind));
@@ -2452,6 +2447,81 @@ function countUp(parent) {
   }
 }
 
+function weeklyTarget() {
+  const n = state.settings.targetDays;
+  return Number.isInteger(n) && n >= 1 && n <= 7 ? n : 0;
+}
+
+function weekHeading(parent, today) {
+  const week = weekStats(state, today);
+  const goal = weeklyTarget();
+  const met = goal && week.days >= goal;
+  const button = action('', () => weeklyRhythm(today), 'pill week-stats' + (met ? ' met' : ''));
+  button.append(element('b', (met ? '✓ ' : '') + week.days + (goal ? ' / ' + goal : '') + '日'),
+    element('span', Object.values(week.partSets).reduce((sum, n) => sum + n, 0) + 'セット'));
+  button.setAttribute('aria-label', '週の記録と目標 ' + button.textContent);
+  parent.append(element('p', '今週', 'k'), button, weekStrip(today));
+}
+
+function rhythmGraph(today, goal) {
+  const graph = element('div', '', 'rhythm');
+  const weeks = weekHeat(state, today);
+  const monday = new Date(weekStart(today) + 'T12:00:00');
+  const max = Math.max(4, goal, ...weeks);
+  weeks.forEach((days, i) => {
+    const bar = element('div', '', 'rhythm-bar');
+    const start = new Date(monday);
+    start.setDate(start.getDate() - (11 - i) * 7);
+    const label = shortDate(localDate(start));
+    bar.setAttribute('aria-label', label + 'からの週 ' + days + '日');
+    bar.style.setProperty('--height', (days / max * 100) + '%');
+    if (goal && days >= goal) bar.classList.add('met');
+    if (days) bar.append(element('b', String(days), 'num'));
+    if (i === 0 || i === 11 || i === 5) bar.append(element('small', i === 11 ? '今週' : label));
+    graph.append(bar);
+  });
+  if (goal) {
+    const rule = element('i');
+    rule.style.bottom = (goal / max * 100) + '%';
+    graph.append(rule);
+  }
+  return graph;
+}
+
+function weeklyRhythm(today) {
+  const { sheet, content } = homeSheet('12週間');
+  let goal = weeklyTarget();
+  const label = element('div', '', 'head');
+  const level = element('b');
+  label.append(element('b', '週の目標'), level);
+  const options = element('div', '', 'day-options');
+  for (let n = 1; n <= 7; n++) {
+    const button = action(String(n), () => { goal = n; draw(); }, 'pill');
+    button.setAttribute('aria-label', '週' + n + '日');
+    options.append(button);
+  }
+  const off = action('設定なし', () => { goal = 0; draw(); }, 'pill');
+  const saveButton = action('保存', () => {
+    const previous = state.settings;
+    state.settings = { ...previous, targetDays: goal };
+    if (!save()) {
+      state.settings = previous;
+      return;
+    }
+    sheet.close();
+    render();
+  }, 'go sm');
+  const actions = element('div', '', 'rhythm-actions');
+  actions.append(off, saveButton);
+  function draw() {
+    level.textContent = goal ? goal + '日' : '—';
+    [...options.children].forEach((button, i) => button.setAttribute('aria-pressed', String(i + 1 === goal)));
+    off.setAttribute('aria-pressed', String(!goal));
+    content.replaceChildren(rhythmGraph(today, goal), label, options, actions);
+  }
+  draw();
+}
+
 function weekStrip(today) {
   const week = element('div', '', 'week');
   const [year, month, day] = weekStart(today).split('-').map(Number);
@@ -2465,7 +2535,12 @@ function weekStrip(today) {
     mark.dataset.day = String(Number(date.slice(-2)));
     cell.setAttribute('aria-label', date + (days.has(date) ? ' 実施済み' : date === today ? ' 今日' : ''));
     cell.append(mark);
-    week.append(cell);
+    if (currentMode === 'today' && date <= today && !(training && date === training.date)) {
+      const button = action('', () => recordDay(date), 'day');
+      button.setAttribute('aria-label', dayLabel(date) + (days.has(date) ? ' 筋トレ' : ''));
+      button.append(cell);
+      week.append(button);
+    } else week.append(cell);
   });
   return week;
 }
@@ -2625,7 +2700,7 @@ function renderSummary() {
     }
   } else headline.remove();
   const week = element('div', '', 'bm-card');
-  week.append(element('p', '今週', 'k'), weekStrip(training.date));
+  weekHeading(week, training.date);
   view.append(week);
   const trained = Object.keys(parts);
   if (trained.length) {
@@ -2832,14 +2907,7 @@ function renderRecords() {
 
   const section = element('div', '', 'sec');
   section.append(element('p', '12週間', 'k'));
-  const heat = element('div', '', 'heat');
-  heat.style.marginTop = '6px';
-  weekHeat(state, today).forEach(days => {
-    const cell = element('i', '', days >= 3 ? 'd' : days ? 'l' : '');
-    cell.setAttribute('aria-label', days + '日');
-    heat.append(cell);
-  });
-  section.append(heat);
+  section.append(rhythmGraph(today, weeklyTarget()));
   view.append(section);
 }
 
