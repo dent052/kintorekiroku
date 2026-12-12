@@ -8,7 +8,7 @@
  * @property {boolean} archived
  *
  * @typedef {{id: string, name: string, order: number, note: string}} Band
- * @typedef {{id: string, name: string, exerciseIds: string[], sets: number}} Template
+ * @typedef {{id: string, name: string, exerciseIds: string[], sets: number, setCounts?: Record<string,number>}} Template
  * @typedef {{exerciseId: string, reps: number|null, sec: number|null, kg: number|null, bandId: string|null}} Set
  * @typedef {{id: string, date: string, light: boolean, note: string, toCoach?: boolean, sets: Set[]}} Session
  * @typedef {{id: string, at: string, text: string}} Message

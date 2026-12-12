@@ -967,11 +967,87 @@ function planToday() {
   draw();
 }
 
+function templateCount(template, id) {
+  const count = template?.setCounts?.[id];
+  return Number.isSafeInteger(count) && count > 0 && count <= 100 ? count : template?.sets;
+}
+
+function chooseRoutine() {
+  const today = localDate(new Date());
+  const { sheet, content } = homeSheet('メニュー');
+  for (const template of [null, ...state.templates]) {
+    const choice = template ? { kind: 'template', templateId: template.id } : { kind: 'same' };
+    const moves = menuExercises(state, choice, today)
+      .map(id => state.exercises.find(ex => ex.id === id && !ex.archived)).filter(Boolean);
+    if (!moves.length) continue;
+    const button = action('', () => {
+      if (!saveMenu(choice)) return;
+      sheet.close();
+      render();
+    }, 'jl routine');
+    const count = moves.reduce((n, ex) => n + (lightToday() ? 1 :
+      templateCount(template, ex.id) ?? prefill(state, ex.id, today).length), 0);
+    button.setAttribute('aria-pressed', String(menu.kind === choice.kind && menu.templateId === choice.templateId));
+    const text = element('span', template?.name ?? '前回と同じ');
+    text.append(element('small', moves.map(ex => ex.name).join(' ・ ')));
+    button.append(text, element('span', count + 'セット', 'routine-count'));
+    content.append(button);
+  }
+  content.append(action('種目を選ぶ', () => {
+    window.addEventListener('popstate', () => changeMenu(), { once: true });
+    sheet.close();
+  }, 'addrow'));
+}
+
+function bookmarkWorkout(sessions) {
+  const sets = sessions.flatMap(s => s.sets);
+  const ids = [...new Set(sets.map(set => set.exerciseId))].filter(id =>
+    state.exercises.some(ex => ex.id === id && !ex.archived));
+  if (!ids.length) return;
+  const counts = Object.fromEntries(ids.map(id => [id, sets.filter(s => s.exerciseId === id).length]));
+  const match = state.templates.find(t => t.exerciseIds.length === ids.length &&
+    ids.every((id, i) => t.exerciseIds[i] === id && templateCount(t, id) === counts[id]));
+  const { sheet, content } = homeSheet(match ? match.name : 'メニューを保存');
+  const moves = ids.map(id => state.exercises.find(ex => ex.id === id));
+  for (const ex of moves) {
+    const row = element('div', '', 'routine-move');
+    row.append(partBadge(ex.part), element('span', ex.name), element('b', counts[ex.id] + 'セット'));
+    content.append(row);
+  }
+  if (match) {
+    content.append(element('b', '✓ 保存済み', 'saved-plan'));
+    return;
+  }
+  const name = element('input');
+  name.placeholder = 'メニュー名';
+  name.setAttribute('aria-label', name.placeholder);
+  name.value = [...new Set(moves.map(ex => ex.part))].join('・');
+  name.onfocus = () => name.select();
+  const saveButton = action('保存', () => {
+    if (!name.value.trim()) return;
+    const template = { id: uid('t'), name: name.value.trim(), exerciseIds: ids, sets: counts[ids[0]] };
+    if (ids.some(id => counts[id] !== template.sets)) {
+      template.sets = 3;
+      template.setCounts = counts;
+    }
+    state.templates.push(template);
+    if (!save()) {
+      state.templates.pop();
+      return;
+    }
+    sheet.close();
+    toast('メニューを保存しました');
+  }, 'go sm');
+  name.oninput = () => { saveButton.disabled = !name.value.trim(); };
+  content.prepend(name);
+  content.append(saveButton);
+}
+
 function plannedSets(id, today) {
   if (lightToday()) return 1;
   if (menu.planDate === today && [1, 2, 3].includes(menu.count)) return menu.count;
   if (menu.kind === 'template') {
-    return state.templates.find(item => item.id === menu.templateId)?.sets;
+    return templateCount(state.templates.find(item => item.id === menu.templateId), id);
   }
   if (menu.kind === 'custom' && menu.copiedOn === today) {
     const count = menu.setCounts?.[id];
@@ -1077,7 +1153,8 @@ function renderToday() {
   const todaySets = state.sessions.filter(s => s.date === today).flatMap(s => s.sets);
   const ids = resume ? training.entries.map(entry => entry.id) : activeMenuExercises(today);
   const head = element('div', '', 'head');
-  const hello = element('p', '', 'hello');
+  const hello = !resume && state.templates.length
+    ? action('', chooseRoutine, 'hello pill routine-picker') : element('p', '', 'hello');
   const copied = menu.kind === 'custom' && menu.copiedOn === today && typeof menu.sourceDate === 'string';
   const plannedCount = resume ? training.entries.reduce((n, entry) => n + entry.goal, 0)
     : ids.reduce((n, id) => n + (plannedSets(id, today) ?? prefill(state, id, today).length), 0);
@@ -2423,11 +2500,18 @@ function renderSummary() {
     result: focus.personal ? '目標 ' + focus.goal + played.unit :
       focus.old + played.unit + ' → ' + played.actual + played.unit
   };
-  if (ids.length) podium.append(action('記録カード', () => showWorkoutCard({
+  if (ids.length) {
+    const tools = element('div', '', 'result-tools');
+    tools.append(action('記録カード', () => showWorkoutCard({
     date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
     exercises: ids.length, sets: session.sets.length,
     bests: new Set(bests).size, breaks
   }, highlight), 'pill card-open'));
+    if (ids.some(id => state.exercises.some(ex => ex.id === id && !ex.archived))) {
+      tools.append(action('メニュー保存', () => bookmarkWorkout([session]), 'pill bookmark'));
+    }
+    podium.append(tools);
+  }
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
   for (const id of ids) {
@@ -2991,9 +3075,10 @@ function recordDay(date, context) {
         if (!saveMenu({ kind: 'custom', exerciseIds: reusable, setCounts, sourceDate: date, copiedOn: today })) return;
         window.addEventListener('popstate', returnHome, { once: true });
         sheet.close();
-      }, 'pill'), element('small', reusable.length + '種目 ・ ' +
-        (lightToday() ? '軽めの設定で各1セット' : 'この日のセット数で準備') +
-        (reusable.length < ids.length ? '（非表示の種目は除外）' : '')));
+      }, 'pill'), action('メニュー保存', () => {
+        window.addEventListener('popstate', () => bookmarkWorkout(sessions), { once: true });
+        sheet.close();
+      }, 'pill bookmark'));
       content.append(reuse);
     }
     for (const id of ids) {
@@ -3749,18 +3834,26 @@ function editTemplate(existing, navigate = true) {
     go('template-editor', { id: existing?.id });
     return;
   }
-  const draft = existing ? { ...existing, exerciseIds: [...existing.exerciseIds] } : {
+  const draft = existing ? structuredClone(existing) : {
     id: uid('t'),
     name: '',
     exerciseIds: [],
     sets: 3
   };
 
+  draft.setCounts = Object.fromEntries(draft.exerciseIds.map(id => [id, templateCount(draft, id)]));
+
   function draw() {
     const form = settingsEditor('テンプレート');
     const saveButton = action('保存', () => {
       draft.name = draft.name.trim();
       if (!draft.name || !draft.exerciseIds.length) return;
+      const counts = draft.exerciseIds.map(id => templateCount(draft, id));
+      if (counts.every(count => count === counts[0])) {
+        draft.sets = counts[0];
+        delete draft.setCounts;
+        if (existing) delete existing.setCounts;
+      }
       if (existing) Object.assign(existing, draft);
       else state.templates.push(draft);
       save();
@@ -3773,7 +3866,7 @@ function editTemplate(existing, navigate = true) {
     });
     draft.exerciseIds.forEach((id, index) => {
       const name = state.exercises.find(ex => ex.id === id)?.name ?? '';
-      const row = element('div', '', 'head');
+      const row = element('div', '', 'routine-edit');
       const controls = element('div', '', 'actions');
       for (const [offset, text] of [[-1, '↑'], [1, '↓']]) {
         const button = action(text, () => {
@@ -3786,11 +3879,21 @@ function editTemplate(existing, navigate = true) {
       }
       const remove = action('外す', () => {
         draft.exerciseIds.splice(index, 1);
+        delete draft.setCounts[id];
         draw();
       });
       remove.setAttribute('aria-label', `${name}を外す`);
       controls.append(remove);
-      row.append(element('span', name, 'name'), controls);
+      row.append(element('span', name, 'name'));
+      const count = element('select');
+      count.setAttribute('aria-label', name + 'のセット数');
+      const current = templateCount(draft, id);
+      for (let n = 1; n <= 10; n++) count.append(new Option(n + 'セット', n));
+      if (current > 10) count.append(new Option(current + 'セット', current));
+      count.value = String(current);
+      count.onchange = () => { draft.setCounts[id] = Number(count.value); };
+      row.append(count);
+      row.append(controls);
       form.append(row);
     });
     const label = element('label', '', 'stack');
@@ -3810,13 +3913,18 @@ function editTemplate(existing, navigate = true) {
       draw();
     });
     label.append(element('span', '種目を追加'), select);
-    form.append(
-      label,
-      stepper('セット数', draft.sets, 1, 6, 1, value => {
-        draft.sets = value;
-        draw();
-      })
-    );
+    form.append(label);
+    if (existing) form.append(action('メニューを削除', async () => {
+      if (!await confirmDialog(existing.name + 'を削除しますか？')) return;
+      const index = state.templates.indexOf(existing);
+      state.templates.splice(index, 1);
+      if (!save()) {
+        state.templates.splice(index, 0, existing);
+        return;
+      }
+      if (menu.kind === 'template' && menu.templateId === existing.id) saveMenu({ kind: 'same' });
+      back();
+    }, 'danger'));
     dock.prepend(saveButton);
   }
 

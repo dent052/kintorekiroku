@@ -792,9 +792,9 @@ dialog.stopwatch{text-align:center}
 .cal .record-tip{text-align:center;margin:10px 0 0}
 .sheet .rest-reason[aria-pressed=true]{background:#324975;border-radius:10px}
 .sheet .rest-reason[aria-pressed=true]::before{content:'✓　'}
-.reuse-plan{background:var(--ai2);border-radius:16px;padding:12px;display:grid;gap:6px;text-align:center}
+.reuse-plan{padding:0;flex-wrap:wrap}
 .reuse-plan .pill{justify-content:center;background:white;color:var(--ai);border:0;min-height:44px}
-.reuse-plan small{color:#c6d6f3}
+.reuse-plan .pill:first-child{flex:1.5}
 
 /* セット目標 */
 .challenge,.app[data-mode=train] .slot{
@@ -856,7 +856,17 @@ dialog.stopwatch{text-align:center}
 .work-count div{width:33.33%;display:grid;gap:4px;font:700 12px var(--ja)}
 .work-count div+div{border-left:1px solid var(--hair)}
 .work-count .num{font-size:34px}
-.podium .card-open{margin:auto;display:flex;justify-content:center;width:calc(100% - 24px);border:0;background:#eef2f8}
+.result-tools,.reuse-plan{display:flex;gap:8px;padding:0 12px}
+.result-tools .pill,.reuse-plan .pill{flex:1;min-height:44px;margin:0;padding:0 5px;justify-content:center;border:0;background:#eef2f8;font-size:13px}
+.bookmark::before{content:'';display:block;width:12px;height:16px;margin-right:4px;background:currentColor;clip-path:polygon(0 0,100% 0,100% 100%,50% 76%,0 100%)}
+.routine-move{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:12px;min-height:48px;overflow-wrap:anywhere;font-weight:700}
+.routine-move b,.routine-count{font-size:13px;color:#d1dcf1}
+.saved-plan{color:#75e8c9;text-align:center}
+.jl.routine{grid-template-columns:minmax(0,1fr) auto}
+.jl.routine[aria-pressed=true]{box-shadow:inset 0 0 0 2px #ff996b}
+.jl.routine small{display:block;font-size:12px;color:#cfdbf2;margin-top:4px;font-weight:500}
+.app[data-mode=today] .head .routine-picker.pill{font-size:22px;font-weight:900;white-space:normal;min-width:0;flex:0 1 auto;display:flex;gap:8px;align-items:center;min-height:44px;text-align:left;padding:0;background:none;border:0}
+.routine-picker::after{content:'';width:7px;height:7px;flex:none;border:solid currentColor;border-width:0 2px 2px 0;transform:rotate(45deg);margin:0 8px 4px 0}
 @media(max-height:760px){
   .challenge{padding:8px 14px 12px}
   .challenge p{font-size:14px}
@@ -1000,3 +1010,8 @@ dialog.stopwatch{text-align:center}
 .app[data-mode=train]:has(.recover.large) .press{background:transparent;padding:14px 18px max(20px,env(safe-area-inset-bottom))}
 .app[data-mode=train]:has(.recover.large) .press .sub button{min-height:60px;font-size:17px}
 .app[data-mode=train]:has(.recover.large) .press .sub button:last-child{background:var(--shu);border:0}
+.routine-edit{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px;align-items:center;background:var(--ai2);border-radius:16px;padding:10px 14px}
+.routine-edit .name{overflow-wrap:anywhere;font-weight:700}
+.routine-edit .actions{grid-column:1/-1;justify-content:flex-end}
+.routine-edit .actions button{min-width:44px}
+.routine-edit select{border-radius:10px;background:var(--ai);width:auto}
