@@ -840,7 +840,7 @@ function welcome() {
   brand.append(icon, element('b', '筋トレ記録'));
   const more = action('その他', () => {
     const { sheet, content } = homeSheet('その他の記録');
-    for (const [title, open] of [['体重を記録', recordBody], ['今日は休む', recordRest]]) {
+    for (const [title, open] of [['体重を記録', () => recordBody()], ['今日は休む', () => recordRest()]]) {
       content.append(action(title, () => {
         window.addEventListener('popstate', open, { once: true });
         sheet.close();
@@ -1029,8 +1029,8 @@ function renderToday() {
     news.append(card);
   }
   const quick = element('div', '', 'quick');
-  quick.append(action('今日は休む', recordRest, 'pill'),
-    action('体重を記録', recordBody, 'pill'));
+  quick.append(action('今日は休む', () => recordRest(), 'pill'),
+    action('体重を記録', () => recordBody(), 'pill'));
   news.append(quick);
   view.append(news);
   fetchFeedback();
@@ -2598,7 +2598,7 @@ function recordDay(date, context) {
     }
     const sessions = state.sessions.filter(session => session.date === date);
     const ids = [...new Set(sessions.flatMap(session => session.sets.map(set => set.exerciseId)))];
-    if (!ids.length) content.append(element('p', '記録なし', 'dim'));
+    if (!ids.length) content.append(element('p', 'トレーニングの記録なし', 'dim'));
     for (const id of ids) {
       const ex = state.exercises.find(ex => ex.id === id);
       const group = element('div', '', 'stack');
@@ -2621,21 +2621,35 @@ function recordDay(date, context) {
       content.replaceChildren();
       sheet.setAttribute('aria-label', '種目を足す');
       sheet.querySelector('h2').textContent = '種目を足す';
-      for (const ex of state.exercises.filter(ex => !ex.archived)) {
+      const available = state.exercises.filter(ex => !ex.archived);
+      if (!available.length) {
+        content.append(element('p', 'まず一覧から種目を登録してください。登録後、この日にセットを追加できます。', 'dim'),
+          action('一覧から種目を登録', () => {
+            window.addEventListener('popstate', () => showLibrary(false, { onAdded() {
+              window.addEventListener('popstate', () => recordDay(date), { once: true });
+            } }), { once: true });
+            sheet.close();
+          }, 'go sm'));
+      }
+      for (const ex of available) {
         const row = action('', () => add(ex), 'row');
         row.append(element('span', ex.name), element('small', '›'));
         content.append(row);
       }
     }, 'pill'));
-    for (const skip of state.skips.filter(skip => skip.date === date)) {
-      content.append(element('p', '休み（' + skip.reason + '）', 'dim'));
-    }
+    const skip = state.skips.find(skip => skip.date === date);
     const body = state.body.find(entry => entry.date === date);
-    if (body) content.append(element('p', '体重 ' + body.kg.toFixed(1) + 'kg', 'dim'));
+    function openEditor(editor) {
+      window.addEventListener('popstate', () => editor(date), { once: true });
+      sheet.close();
+    }
+    content.append(
+      action(body ? '体重 ' + body.kg.toFixed(1) + 'kg　›' : '＋ 体重を記録', () => openEditor(recordBody), 'row'),
+      action(skip ? '休み（' + skip.reason + '）　›' : '＋ 休みを記録', () => openEditor(recordRest), 'row'));
+    if (!sessions.length) return;
     const label = element('label', '', 'stack');
     const note = element('textarea');
     note.value = sessions[0]?.note ?? '';
-    note.disabled = !sessions.length;
     note.addEventListener('input', () => {
       clearTimeout(undoTimeout);
       content.querySelector('.restore')?.remove();
@@ -2648,9 +2662,9 @@ function recordDay(date, context) {
       render();
     });
     label.append(element('span', 'メモ'), note);
-    content.append(label, action('この日の記録を削除', async () => {
+    content.append(label, action('この日の筋トレを削除', async () => {
       clearTimeout(undoTimeout);
-      if (!await confirmDialog('この日の記録を削除します。よろしいですか？')) return;
+      if (!await confirmDialog('この日の筋トレとメモを削除します。体重と休みの記録は残ります。よろしいですか？')) return;
       const previous = state.sessions;
       state.sessions = state.sessions.filter(session => session.date !== date);
       if (!save()) {
@@ -2680,63 +2694,83 @@ function editBody(entry) {
     }
     render();
     sheet.close();
-  }, 'go sm'), action('この日の体重を消す', () => {
-    const position = state.body.indexOf(entry);
-    state.body.splice(position, 1);
+  }, 'go sm'), removeDailyEntry('body', entry, sheet));
+}
+
+function removeDailyEntry(key, entry, sheet) {
+  const name = key === 'body' ? '体重' : '休み';
+  return action('この日の' + name + 'を消す', () => {
+    const list = state[key];
+    const position = list.indexOf(entry);
+    if (position < 0) return;
+    list.splice(position, 1);
     if (!save()) {
-      state.body.splice(position, 0, entry);
+      list.splice(position, 0, entry);
       return;
     }
     render();
     sheet.close();
-    toast('この日の体重を消しました', () => {
-      state.body.splice(position, 0, entry);
+    function undo() {
+      if (list !== state[key] || list.some(item => item.date === entry.date)) {
+        toast('記録が更新されたため元に戻せませんでした');
+        return;
+      }
+      list.splice(position, 0, entry);
       if (!save()) {
-        state.body.splice(position, 1);
+        list.splice(position, 1);
+        toast('復元できませんでした', undo);
         return;
       }
       render();
-    });
-  }, 'danger'));
+    }
+    toast('この日の' + name + 'を消しました', undo);
+  }, 'danger');
 }
 
-function recordRest() {
-  const { sheet, content } = homeSheet('今日は休む');
+function saveDailyEntry(key, entry) {
+  const previous = state[key];
+  const index = previous.findIndex(item => item.date === entry.date);
+  state[key] = [...previous];
+  if (index === -1) state[key].push(entry);
+  else state[key][index] = { ...previous[index], ...entry };
+  if (save()) return true;
+  state[key] = previous;
+  return false;
+}
+
+function recordRest(date = localDate(new Date())) {
+  const { sheet, content } = homeSheet(date === localDate(new Date()) ? '今日は休む' : dayLabel(date) + 'の休み');
+  const skip = state.skips.find(item => item.date === date);
   for (const reason of ['風邪', '疲れ', '予定', 'その他']) {
-    content.append(action(reason, () => {
-      const today = localDate(new Date());
-      const skip = state.skips.find(item => item.date === today);
-      if (skip) skip.reason = reason;
-      else state.skips.push({ date: today, reason });
-      save();
+    const button = action(reason, () => {
+      if (!saveDailyEntry('skips', { date, reason })) return;
       sheet.close();
       toast('休むのも練習');
       render();
-    }));
+    }, 'rest-reason');
+    button.setAttribute('aria-pressed', String(skip?.reason === reason));
+    content.append(button);
   }
+  if (skip) content.append(removeDailyEntry('skips', skip, sheet));
 }
 
-function recordBody() {
-  const entries = [...state.body].sort((a, b) => b.date.localeCompare(a.date));
+function recordBody(date = localDate(new Date())) {
+  const entries = state.body.filter(entry => entry.date <= date).sort((a, b) => b.date.localeCompare(a.date));
   const latest = entries[0];
   const lastWaist = entries.find(entry => entry.waist !== null);
-  let kg = latest ? Math.round(latest.kg * 10) / 10 : '';
-  let waist = lastWaist ? Math.round(lastWaist.waist * 10) / 10 : '';
-  let none = latest?.waist === null;
-  const { sheet, content } = homeSheet('体重を記録');
+  const existing = latest?.date === date ? latest : null;
+  let kg = existing?.kg ?? (latest ? Math.round(latest.kg * 10) / 10 : '');
+  let waist = existing?.waist ?? (lastWaist ? Math.round(lastWaist.waist * 10) / 10 : '');
+  let none = !existing || existing.waist === null;
+  const { sheet, content } = homeSheet(date === localDate(new Date()) ? '体重を記録' : dayLabel(date) + 'の体重');
 
   function valid(number) {
-    return String(number).trim() !== '' && Number.isFinite(Number(number));
+    return Number.isFinite(Number(number)) && Number(number) > 0 && Number(number) <= 500;
   }
 
   const saveButton = action('保存', () => {
     if (!valid(kg) || (!none && !valid(waist))) return;
-    const today = localDate(new Date());
-    const entry = { date: today, kg: Number(kg), waist: none ? null : Number(waist) };
-    const existing = state.body.find(item => item.date === today);
-    if (existing) Object.assign(existing, entry);
-    else state.body.push(entry);
-    save();
+    if (!saveDailyEntry('body', { date, kg: Number(kg), waist: none ? null : Number(waist) })) return;
     sheet.close();
     render();
   }, 'go');
@@ -2767,12 +2801,12 @@ function recordBody() {
         else draw();
       }, 'kg')
       : decimalField('体重 kg', kg, next => { kg = next; }));
-    const toggle = action('なし', () => {
+    const toggle = action(none ? '＋ ウエストも記録する' : 'ウエストは記録しない', () => {
       none = !none;
       draw();
     }, `chip${none ? ' on' : ''}`);
-    toggle.setAttribute('aria-pressed', String(none));
-    toggle.setAttribute('aria-label', 'ウエストなし');
+    toggle.setAttribute('aria-expanded', String(!none));
+
     if (!none) {
       content.append(lastWaist
         ? stepper('ウエスト', Number(waist), 0, Infinity, 0.5, next => {
@@ -2780,10 +2814,9 @@ function recordBody() {
           draw();
         }, 'cm')
         : decimalField('ウエスト cm', waist, next => { waist = next; }));
-    } else {
-      content.append(element('span', 'ウエスト'));
     }
     content.append(toggle, saveButton);
+    if (existing) content.append(removeDailyEntry('body', existing, sheet));
     updateSave();
   }
 
@@ -3581,14 +3614,20 @@ function renderCalendar(today, dates) {
   const grid = element('div', '', 'g');
   for (const weekday of '月火水木金土日') grid.append(element('i', weekday, 'w'));
   for (let i = 0; i < month.offset; i++) grid.append(element('i'));
+  const weighed = new Set(state.body.map(entry => entry.date));
   for (const day of month.days) {
-    const cell = element('i', String(Number(day.date.slice(8))),
+    const cell = action(String(Number(day.date.slice(8))), () => recordDay(day.date),
       [day.mark, day.date === today ? 't' : ''].filter(Boolean).join(' '));
     cell.dataset.date = day.date;
+    cell.disabled = day.date > today;
+    if (weighed.has(day.date)) cell.dataset.body = 'true';
+    cell.setAttribute('aria-label', dayLabel(day.date) +
+      (day.mark === 'd' ? ' 筋トレ' : day.mark === 'r' ? ' 休み' : '') +
+      (weighed.has(day.date) ? ' 体重' : ''));
     if (day.date === today) cell.setAttribute('aria-current', 'date');
     grid.append(cell);
   }
-  calendar.append(heading, grid);
+  calendar.append(heading, grid, element('p', '日付をタップして記録・編集' + (weighed.size ? '　● 体重' : ''), 'record-tip'));
   view.append(calendar);
   const sessions = state.sessions.filter(session => session.date.startsWith(shown));
   const byPart = new Map();

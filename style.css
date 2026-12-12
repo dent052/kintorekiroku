@@ -772,3 +772,9 @@ dialog.stopwatch{text-align:center}
   .menu-options,.library-list{flex:none;overflow:visible}
   .sheet.picker h2,.sheet.library h2{font-size:16px;margin-bottom:4px}
 }
+.cal .g button{position:relative;min-height:38px;background:transparent;font:600 16px var(--num);color:var(--ai);border-radius:9px}
+.cal .g button:disabled{opacity:.36}
+.cal .g [data-body]::after{content:'';position:absolute;bottom:4px;left:calc(50% - 2px);height:4px;width:4px;background:currentColor;border-radius:50%}
+.cal .record-tip{text-align:center;margin:10px 0 0}
+.sheet .rest-reason[aria-pressed=true]{background:#324975;border-radius:10px}
+.sheet .rest-reason[aria-pressed=true]::before{content:'✓　'}

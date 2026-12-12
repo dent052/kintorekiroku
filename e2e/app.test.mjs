@@ -106,7 +106,7 @@ async function leaveTraining(page) {
 async function principles(page) {
   assert.deepEqual(await page.$$eval('button, a[href], select, input, textarea, [role=slider]', elements =>
     elements.filter(element => !element.closest('.press, dialog.sheet, .slab, .tabs, #toast button') &&
-      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv, .see .record-tools'))
+      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv, .see .cal .g button, .see .record-tools'))
       .map(element => element.outerHTML)), []);
   const size = await page.evaluate(() => {
     const tabs = document.querySelector('.tabs');
@@ -655,7 +655,7 @@ test('first body entry accepts weight with no waist', async () => {
   const { page, close } = await open({ data });
   await pill(page, '体重を記録').click();
   await sheet(page).getByLabel('体重 kg', { exact: true }).fill('68.4');
-  await sheet(page).getByRole('button', { name: 'ウエストなし', exact: true }).click();
+  assert.ok(await sheet(page).getByText('＋ ウエストも記録する').isVisible());
   await sheet(page).getByRole('button', { name: '保存', exact: true }).click();
   assert.deepEqual((await stored(page)).body, [{ date: localDate(new Date()), kg: 68.4, waist: null }]);
   await close();
@@ -1345,11 +1345,11 @@ test('day sheets edit sets and notes, delete and undo sets, and confirm session 
   assert.equal((await stored(page)).sessions.find(s => s.date === date).sets.length, before.length - 1);
   await sheet(page).getByRole('button', { name: '元に戻す', exact: true }).click();
   assert.deepEqual((await stored(page)).sessions.find(s => s.date === date).sets, before);
-  await sheet(page).getByRole('button', { name: 'この日の記録を削除', exact: true }).click();
+  await sheet(page).getByRole('button', { name: 'この日の筋トレを削除', exact: true }).click();
   await page.locator('#confirm-dialog button[value=cancel]').click();
   await page.waitForFunction(() => !document.querySelector('#confirm-dialog').open);
   assert.ok((await stored(page)).sessions.some(s => s.date === date));
-  await sheet(page).getByRole('button', { name: 'この日の記録を削除', exact: true }).click();
+  await sheet(page).getByRole('button', { name: 'この日の筋トレを削除', exact: true }).click();
   await page.locator('#confirm-dialog button[value=confirm]').click();
   await page.waitForFunction(d => !JSON.parse(localStorage.getItem('kintore:data')).sessions.some(s => s.date === d), date);
   assert.match(await sheet(page).textContent(), /記録なし/);
@@ -3057,7 +3057,7 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
   assert.equal(await page.locator('.cal .mh b').textContent(), '2026年10月');
   assert.equal(await page.locator('.cal .mh span').textContent(), 'やった日 1 ・ 休み 1');
   assert.deepEqual(await page.locator('.cal .w').allTextContents(), [...'月火水木金土日']);
-  assert.equal(await page.locator('.cal button, .cal a, .cal [tabindex]').count(), 2);
+  assert.equal(await page.locator('.cal .g button:enabled').count(), 26);
   assert.equal(await page.getByRole('button', { name: '次の月' }).isDisabled(), true);
   await page.getByRole('button', { name: '前の月' }).click();
   assert.equal(await page.locator('.cal .mh b').textContent(), '2026年9月');
@@ -3067,7 +3067,7 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
   await page.getByRole('button', { name: '次の月' }).click();
   assert.equal(await page.locator('.cal .mh b').textContent(), '2026年10月');
   assert.equal(await page.locator('.cal [data-date]').count(), 31);
-  assert.equal(await page.locator('.cal .g > i').nth(10).getAttribute('data-date'), '2026-10-01');
+  assert.equal(await page.locator('.cal .g > *').nth(10).getAttribute('data-date'), '2026-10-01');
   assert.equal(await page.locator('.cal [data-date="2026-10-26"]').getAttribute('class'), 'd t');
   assert.equal(await page.locator('.cal [data-date="2026-10-22"]').getAttribute('class'), 'r');
   assert.equal(await page.locator('.cal [data-date="2026-10-23"]').getAttribute('class'), '');
@@ -3417,6 +3417,60 @@ test('library respects initial set count and adds exercises during a workout wit
   await press(page, '◀ 前').click();
   assert.equal(await page.textContent('.counter .num'), '11');
   assert.equal((await stored(page)).sessions.length, 0);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('calendar dates edit weight and rest independently and do not create a workout', async () => {
+  const data = fixture();
+  const date = data.body.at(-1).date;
+  const { page, errors, close } = await open({ data });
+  await tab(page, '記録').click();
+  await page.locator('[data-view=analysis]').click();
+  const cell = page.locator('.cal [data-date="' + date + '"]');
+  if (!await cell.count()) await page.getByRole('button', { name: '前の月' }).click();
+  await cell.click();
+  assert.equal(await sheet(page).locator('.danger').count(), 0);
+  await sheet(page).getByText(/^体重 /).click();
+  await sheet(page).getByLabel('体重を増やす').click();
+  await sheet(page).getByText('保存', { exact: true }).click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  const expected = Math.round((data.body.at(-1).kg + 0.1) * 10) / 10;
+  assert.equal((await stored(page)).body.at(-1).kg, expected);
+  await cell.click();
+  await sheet(page).getByText('＋ 休みを記録').click();
+  await sheet(page).getByText('疲れ', { exact: true }).click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.equal((await stored(page)).skips.at(-1).date, date);
+  await cell.click();
+  await sheet(page).getByText(/休み（疲れ）/).click();
+  await sheet(page).getByText('この日の休みを消す').click();
+  const saved = await stored(page);
+  assert.deepEqual(saved.skips, data.skips);
+  assert.deepEqual(saved.sessions, data.sessions);
+  assert.equal(saved.body.at(-1).kg, expected);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('failed rest and weight saves keep forms open and never report success', async () => {
+  const data = fixture();
+  const { page, errors, close } = await open({ data });
+  await page.evaluate(() => {
+    const write = Storage.prototype.setItem;
+    Storage.prototype.setItem = function (key, value) {
+      if (key === 'kintore:data') throw new Error('full');
+      return write.call(this, key, value);
+    };
+  });
+  for (const [title, label] of [['今日は休む', '風邪'], ['体重を記録', '保存']]) {
+    await pill(page, title).click();
+    await sheet(page).getByText(label, {exact: true}).click();
+    assert.equal(await sheet(page).getAttribute('aria-label'), title);
+    assert.match(await page.locator('#toast').textContent(), /保存できません/);
+    await closeSheet(page);
+  }
+  assert.deepEqual(await stored(page), data);
   assert.deepEqual(errors, []);
   await close();
 });
