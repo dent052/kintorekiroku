@@ -778,3 +778,6 @@ dialog.stopwatch{text-align:center}
 .cal .record-tip{text-align:center;margin:10px 0 0}
 .sheet .rest-reason[aria-pressed=true]{background:#324975;border-radius:10px}
 .sheet .rest-reason[aria-pressed=true]::before{content:'✓　'}
+.reuse-plan{background:var(--ai2);border-radius:16px;padding:12px;display:grid;gap:6px;text-align:center}
+.reuse-plan .pill{justify-content:center;background:white;color:var(--ai);border:0;min-height:44px}
+.reuse-plan small{color:#c6d6f3}

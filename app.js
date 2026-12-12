@@ -896,6 +896,17 @@ function welcome() {
   dock.append(alternatives, begin);
 }
 
+function plannedSets(id, today) {
+  if (lightToday()) return 1;
+  if (menu.kind === 'template') {
+    return state.templates.find(item => item.id === menu.templateId)?.sets;
+  }
+  if (menu.kind === 'custom' && menu.copiedOn === today) {
+    const count = menu.setCounts?.[id];
+    if (Number.isSafeInteger(count) && count > 0 && count <= 100) return count;
+  }
+}
+
 function renderToday() {
   view.replaceChildren();
   dock.replaceChildren();
@@ -919,14 +930,13 @@ function renderToday() {
   const ids = resume ? training.entries.map(entry => entry.id) : activeMenuExercises(today);
   const head = element('div', '', 'head');
   const hello = element('p', '', 'hello');
-  const planned = menu.kind === 'template'
-    ? state.templates.find(item => item.id === menu.templateId)?.sets : null;
+  const copied = menu.kind === 'custom' && menu.copiedOn === today && typeof menu.sourceDate === 'string';
   const plannedCount = resume ? training.entries.reduce((n, entry) => n + entry.goal, 0)
-    : ids.reduce((n, id) => n + (lightToday() ? 1 : planned ?? prefill(state, id, today).length), 0);
+    : ids.reduce((n, id) => n + (plannedSets(id, today) ?? prefill(state, id, today).length), 0);
   const title = resume ? '途中から再開' : !ids.length ? 'メニューを選択' :
-    menu.kind === 'custom' ? '今日のメニュー' : menuName();
+    copied ? shortDate(menu.sourceDate) + 'のメニュー' : menu.kind === 'custom' ? '今日のメニュー' : menuName();
   hello.append(element('small', resume ? 'トレーニング中' :
-    menu.kind === 'custom' ? '種目を選ぶ' : '今日のメニュー'), document.createTextNode(title));
+    copied ? '履歴から選択' : menu.kind === 'custom' ? '種目を選ぶ' : '今日のメニュー'), document.createTextNode(title));
   const picker = action('種目を変える', () => changeMenu(), 'pill');
   const pencil = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   pencil.setAttribute('viewBox', '0 0 16 16');
@@ -1262,12 +1272,10 @@ function startWorkout(light = lightToday(), initialSets) {
     return;
   }
   const session = state.sessions.find(item => item.date === date);
-  const template = menu.kind === 'template'
-    ? state.templates.find(item => item.id === menu.templateId) : null;
   endRest(false);
   training = { date, light, index: 0, entries: [],
     note: session?.note ?? '', toCoach: session?.toCoach === true };
-  training.entries = ids.map(id => trainingEntry(id, initialSets ?? template?.sets));
+  training.entries = ids.map(id => trainingEntry(id, initialSets ?? plannedSets(id, date)));
   go('train');
 }
 
@@ -2599,6 +2607,21 @@ function recordDay(date, context) {
     const sessions = state.sessions.filter(session => session.date === date);
     const ids = [...new Set(sessions.flatMap(session => session.sets.map(set => set.exerciseId)))];
     if (!ids.length) content.append(element('p', 'トレーニングの記録なし', 'dim'));
+    const today = localDate(new Date());
+    const reusable = ids.filter(id => state.exercises.some(ex => ex.id === id && !ex.archived));
+    if (date < today && reusable.length && training?.date !== today) {
+      const setCounts = Object.fromEntries(reusable.map(id => [id, sessions.reduce((n, session) =>
+        n + session.sets.filter(set => set.exerciseId === id).length, 0)]));
+      const reuse = element('div', '', 'reuse-plan');
+      reuse.append(action('今日のメニューに使う', () => {
+        if (!saveMenu({ kind: 'custom', exerciseIds: reusable, setCounts, sourceDate: date, copiedOn: today })) return;
+        window.addEventListener('popstate', returnHome, { once: true });
+        sheet.close();
+      }, 'pill'), element('small', reusable.length + '種目 ・ ' +
+        (lightToday() ? '軽めの設定で各1セット' : 'この日のセット数で準備') +
+        (reusable.length < ids.length ? '（非表示の種目は除外）' : '')));
+      content.append(reuse);
+    }
     for (const id of ids) {
       const ex = state.exercises.find(ex => ex.id === id);
       const group = element('div', '', 'stack');

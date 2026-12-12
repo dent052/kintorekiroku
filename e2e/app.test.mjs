@@ -3474,3 +3474,28 @@ test('failed rest and weight saves keep forms open and never report success', as
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('reuse a past session keeps its set counts, uses current prefill, and protects a workout in progress', async () => {
+  const data = fixture();
+  const day = data.sessions.at(-2);
+  day.sets = [day.sets[5], { ...day.sets[0], reps: 3 }, day.sets[1]];
+  const { page, errors, close } = await open({ data });
+  const row = page.locator('.dc[data-date="' + day.date + '"] .edit-date');
+  await tab(page, '記録').click();
+  await row.click();
+  await sheet(page).getByText('今日のメニューに使う').click();
+  await page.waitForSelector('[data-mode=today]');
+  assert.deepEqual(await page.locator('.ln').evaluateAll(nodes => nodes.map(node => node.dataset.exerciseId)), ['e3','e1']);
+  assert.match(await page.locator('.menu-caption').textContent(), /2種目 ・ 3セット/);
+  await press(page, '始める').click();
+  await press(page, '次 ▶').click();
+  assert.equal(await page.locator('.sets .r').count(), 2);
+  assert.equal(await page.textContent('.counter .num'), '17');
+  await home(page);
+  await tab(page, '記録').click();
+  await row.click();
+  assert.equal(await sheet(page).locator('.reuse-plan').count(), 0);
+  assert.deepEqual((await stored(page)).sessions, data.sessions);
+  assert.deepEqual(errors, []);
+  await close();
+});
