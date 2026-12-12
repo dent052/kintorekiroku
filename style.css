@@ -864,3 +864,5 @@ dialog.stopwatch{text-align:center}
 .shoutfx.victory .hit label{display:inline-block;font:900 16px var(--ja);letter-spacing:.08em;color:#241222;background:#ffda79;border-radius:3px;padding:5px 17px;margin-bottom:14px}
 .shoutfx.victory{background:radial-gradient(ellipse at center,#ad470f,#3e1116 46%,#090914 84%)}
 .shoutfx.victory .hit b{background:none;color:#ffd16b;font-size:17px}
+.first-goal{display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--mute);font:700 12px var(--ja)}
+.first-goal .pill{border:1px solid #ffbb9d;color:#a53618;background:#fff0e7;min-height:44px;flex:none;padding:0 12px;font-size:13px}

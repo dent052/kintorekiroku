@@ -923,7 +923,7 @@ function challengeOptions(ids, date) {
     before.slice(0, count).forEach((set, index) => {
       const old = value(ex, set);
       const goal = index ? old + 1 : first.value;
-      if (!goal || goal <= old || goal > (ex.type === 'time' ? 600 : 999)) return;
+      if (!goal || goal <= old || goal > (ex.type === 'time' ? 600 : 200)) return;
       options.push({ id, index, old, goal, kg: set.kg, bandId: set.bandId });
     });
   }
@@ -936,10 +936,10 @@ function challengeResult(pick, sets) {
   const set = sets.filter(item => item.exerciseId === pick.id)[pick.index];
   const unit = ex.type === 'time' ? '秒' : '回';
   const actual = set && value(ex, set);
-  const changed = set && (ex.type === 'weight' && set.kg !== pick.kg ||
+  const changed = !pick.personal && set && (ex.type === 'weight' && set.kg !== pick.kg ||
     ex.type === 'band' && set.bandId !== pick.bandId);
   const won = !!set && !changed && actual >= pick.goal;
-  const label = ex.name + (loadText(ex, pick) ? ' ' + loadText(ex, pick) : '') + ' ・ ' + (pick.index + 1) + 'セット目';
+  const label = ex.name + (!pick.personal && loadText(ex, pick) ? ' ' + loadText(ex, pick) : '') + ' ・ ' + (pick.index + 1) + 'セット目';
   return { label, unit, actual, changed, won };
 }
 
@@ -965,7 +965,8 @@ function challengePanel(pick, sets, options) {
   }, 'pill'));
   const score = element('div', '', 'challenge-score');
   const next = actual ?? pick.goal;
-  score.append(element('span', '前回 ' + pick.old + unit), element('i', '→'),
+  const baseline = pick.personal ? (actual === undefined ? '目標' : '目標 ' + pick.goal + unit) : '前回 ' + pick.old + unit;
+  score.append(element('span', baseline), element('i', '→'),
     element('strong', String(next), 'num'), element('b', unit));
   panel.append(top, element('p', label), score);
   if (changed) panel.replaceChildren(top, element('p', state.exercises.find(ex => ex.id === pick.id)?.name ?? label), element('strong', '負荷を変えて記録'));
@@ -1490,6 +1491,11 @@ function renderTrainPaper() {
       : { title: '初回の記録', kind: 'goal', small: '実際にできた' +
         (unit ? '秒数' : '回数') + 'を入力。次回の目標になります。' };
   }
+  const focus = training.focus;
+  const personal = focus?.personal && focus.id === ex.id;
+  if (personal && !done.length && !rest?.verdict) {
+    card = { kind: 'goal', num: focus.goal, title: '最初の目標' + (unit && '（秒）'), small: 'できた数を下に入力' };
+  }
   const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
     (justCompleted && card.kind?.startsWith('verdict') ? ' in' : ''));
   if (card.num !== undefined) slot.append(element('span', String(card.num), 'num'));
@@ -1504,7 +1510,6 @@ function renderTrainPaper() {
   }
   const track = element('div', '', 'track' + (rest ? '' : ' off'));
   track.append(element('div'));
-  const focus = training.focus;
   const aimed = focus?.id === ex.id && focus.index === done.length && done.length < entry.goal;
   if (aimed && !card.kind?.startsWith('verdict')) {
     const info = challengeResult(focus, [...done, entry.sets[done.length]]);
@@ -1514,6 +1519,17 @@ function renderTrainPaper() {
     }
   }
   view.append(slot, track);
+  if (!training.light && !done.length && !previousSets.length && (!focus || personal)) {
+    const amount = value(ex, entry.sets[0]);
+    const choose = action(personal ? '目標を解除' : amount + (unit || '回') + 'を目標にする', () => {
+      training.focus = personal ? null : { id: ex.id, index: 0, goal: amount, personal: true };
+      render();
+    }, 'pill');
+    choose.disabled = !personal && !amount;
+    const intro = element('div', '', 'first-goal');
+    intro.append(element('span', personal ? '達成で BREAK!' : '下の数字で目標を設定'), choose);
+    view.append(intro);
+  }
   const table = element('div', '', 'sets');
   const header = element('div', '', 'hd');
   for (const text of ['セット', ex.type === 'time' ? '前回(秒)' : '前回',
@@ -1531,7 +1547,7 @@ function renderTrainPaper() {
     const today = saved ?? (current ? entry.sets[index] : null);
     const number = setValue(ex, today, 'td');
     if (!today) number.style.color = 'var(--hair)';
-    const broken = saved && (index ? changes[index] > 0 : result.kind === 'clear');
+    const broken = saved && (index ? changes[index] > 0 : result.kind === 'clear' || (personal && value(ex, saved) >= focus.goal));
     if (broken) {
       number.classList.add('over');
       row.classList.add('broken');
@@ -1702,7 +1718,9 @@ function measureSet(ex, set) {
   const face = element('div', '', 'watch-face');
   const readout = element('span', '', 'num');
   readout.setAttribute('role', 'timer');
-  const target = Math.min(600, Math.max(1, set.sec || 30));
+  const focus = training.focus;
+  const target = focus?.id === ex.id && currentEntry().cursor === focus.index
+    ? focus.goal : Math.min(600, Math.max(1, set.sec || 30));
   const caption = element('small', '目安 ' + target + '秒');
   face.append(readout, caption);
   let from = Date.now() + 3000;
@@ -1983,8 +2001,15 @@ function completeSet() {
   const gain = comparison.changes.at(-1);
   const unit = ex.type === 'time' ? '秒' : '回';
   const totalBreak = final && comparison.delta !== null && comparison.delta > 0;
-  const cleared = first ? result.kind === 'clear' : gain > 0 || totalBreak;
-  const message = first ? 'ライン突破　' + value(ex, set) + unit :
+  const focus = training.focus;
+  const hit = focus?.id === ex.id && focus.index === sets.length - 1 && challengeResult(focus, sets).won;
+  const personal = hit && focus.personal;
+  const cleared = first ? result.kind === 'clear' || personal : gain > 0 || totalBreak;
+  if (personal) {
+    verdict = { value: value(ex, set), title: '目標達成', small: '最初の目標 ' + focus.goal + unit, clear: true };
+    navigator.vibrate?.(60);
+  }
+  const message = personal ? '初めての突破　' + value(ex, set) + unit : first ? 'ライン突破　' + value(ex, set) + unit :
     gain > 0 ? '前回の' + sets.length + 'セット目より ' + signed(gain) + unit : '合計で前回を突破';
   const total = (final ? '合計 ' : 'ここまで ') + comparison.total + unit +
     (final && comparison.delta !== null ? '（' + signed(comparison.delta) + unit + '）' : '');
@@ -2002,8 +2027,6 @@ function completeSet() {
   restInterval = setInterval(updateRest, 250);
   if (cleared || maximum !== null) {
     const best = maximum !== null ? '★ 自己ベスト更新 ' + value(ex, set) + unit : '';
-    const focus = training.focus;
-    const hit = focus?.id === ex.id && focus.index === sets.length - 1 && challengeResult(focus, sets).won;
     burst(sets.length, final, cleared ? message : '自己ベスト更新　' + value(ex, set) + unit,
       [cleared && best, (!best || final || !cleared) && total].filter(Boolean).join(' ・ '), hit);
   }
@@ -2254,7 +2277,7 @@ function renderSummary() {
     const unit = ex.type === 'time' ? '秒' : '';
     const target = line(state, id, training.date);
     const result = firstSetResult(state, id, training.date, sets[0]);
-    const cleared = result.kind === 'clear';
+    const cleared = result.kind === 'clear' || (focus?.personal && focus.id === id && played.won);
     const row = element('div', '', 'sumrow');
     row.dataset.exerciseId = id;
     const name = element('p', '', 'n');
