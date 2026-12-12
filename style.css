@@ -743,3 +743,16 @@ dialog.stopwatch{text-align:center}
 .sync-details summary::-webkit-details-marker{display:none}
 .sync-details input{border-radius:10px;background:var(--ai);border:1px solid #536990}
 .sync-details form{margin-bottom:12px}
+
+.trend-controls{margin:0;gap:4px}
+.trend-controls button{width:44px;height:44px;flex:none;border-radius:50%;background:#edf1f8;font:700 26px/1 var(--ja)}
+.trend-reading{text-align:center}
+.trend-reading small{font-size:12px;color:var(--mute)}
+.trend-reading b{display:block;font-size:14px;margin-top:4px}
+.trend-reading .num{font-size:38px;vertical-align:baseline}
+.trend-change{text-align:center;font-size:13px;font-weight:700;overflow-wrap:anywhere;color:var(--mute);margin-top:6px}
+.trend-change.gain{color:#08664e}
+.trend .chart{cursor:pointer;overflow:visible;margin:0 0 12px}
+.trend .chart .selected{stroke:#21375e;stroke-width:2;fill:#fff;r:6px}
+.trend .pill{min-height:44px;padding:6px 10px;font-size:13px}
+.trend-list th:first-child{position:sticky;left:0;background:var(--paper)}

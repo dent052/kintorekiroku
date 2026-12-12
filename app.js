@@ -32,6 +32,9 @@ let trendId = '';
 let trendPeriod = '';
 let calendarMonth = null; // 'YYYY-MM' shown in the records calendar; null = this month
 try {
+  trendId = localStorage.getItem('kintore:trendId') || '';
+  const period = localStorage.getItem('kintore:trendPeriod');
+  if (['4', '12'].includes(period)) trendPeriod = period;
   const saved = JSON.parse(localStorage.getItem('kintore:recordsView'));
   if (['day', 'exercise', 'analysis'].includes(saved)) recordsView = saved;
 } catch {}
@@ -2430,8 +2433,11 @@ function growthChart(entries, ex, today) {
         fill: 'none', stroke: 'var(--ai)', 'stroke-width': 3 });
     }
   } else {
-    add('text', { x: 0, y: 42 }, max);
-    add('text', { x: 0, y: 140 }, min);
+    if (min === max) add('text', { x: 0, y: 91 }, max);
+    else {
+      add('text', { x: 0, y: 42 }, max);
+      add('text', { x: 0, y: 140 }, min);
+    }
     for (const point of points) {
       for (const amount of point.others) {
         add('circle', { class: 'other', cx: x(point), cy: y({ value: amount }),
@@ -2472,9 +2478,10 @@ function growthChart(entries, ex, today) {
   for (const [point, position, anchor] of [
     [points[0], body ? 0 : 22, 'start'], [points.at(-1), 316, 'end']
   ]) {
+    if (points.length === 1 && anchor === 'end') continue;
     add('text', { x: position, y: body ? 182 : 172, 'font-size': 12, fill: 'var(--mute)',
       'font-family': 'Barlow Condensed', 'text-anchor': anchor },
-    Number(point.date.slice(5, 7)) + '月');
+    point.date.replaceAll('-', '/'));
   }
   return svg;
 }
@@ -3649,6 +3656,10 @@ function renderTrend(exercises) {
   const tools = element('div', '', 'record-tools');
   tools.append(recordSelect('種目', exercises.map(item => [item.id, item.name]), trendId, id => trendId = id),
     recordSelect('期間', [['', '全期間'], ['4', '直近4回'], ['12', '直近12回']], trendPeriod, v => trendPeriod = v));
+  try {
+    localStorage.setItem('kintore:trendId', trendId);
+    localStorage.setItem('kintore:trendPeriod', trendPeriod);
+  } catch { /* Keep browsing even when preferences cannot be written. */ }
   const days = new Map();
   for (const session of state.sessions) {
     const sets = session.sets.filter(set => set.exerciseId === ex.id);
@@ -3659,8 +3670,51 @@ function renderTrend(exercises) {
     return { date, value: compareSets(ex, sets, []).total, others: [], load: load(state, ex, sets[0]) };
   });
   const chart = element('div', '', 'trend');
-  chart.append(element('b', ex.type === 'time' ? '合計時間（秒）' : '合計回数'),
-    growthChart(entries, ex, localDate(new Date())),
+  const graph = growthChart(entries, ex, localDate(new Date()));
+  graph.setAttribute('aria-label', ex.name + 'の日別合計。点をタップするか前後のボタンで記録を表示');
+  const dots = [...graph.querySelectorAll('circle.first')];
+  const readout = element('div', '', 'trend-reading');
+  readout.setAttribute('aria-live', 'polite');
+  const controls = element('div', '', 'record-tools trend-controls');
+  let selected = entries.length - 1;
+  const older = action('‹', () => selectPoint(selected - 1));
+  const newer = action('›', () => selectPoint(selected + 1));
+  older.setAttribute('aria-label', '前の記録');
+  newer.setAttribute('aria-label', '次の記録');
+  controls.append(older, readout, newer);
+  const change = element('p', '', 'trend-change');
+  change.setAttribute('aria-live', 'polite');
+  const unit = ex.type === 'time' ? '秒' : '回';
+  function selectPoint(index) {
+    if (!entries[index]) return;
+    dots[selected].classList.remove('selected');
+    selected = index;
+    dots[index].classList.add('selected');
+    const entry = entries[index];
+    const sets = days.get(entry.date);
+    const loads = [...new Set(sets.map(set => loadText(ex, set)))];
+    const loadLabel = loads.length > 1 ? '負荷は複数' : loads[0];
+    const title = element('small', entry.date.replaceAll('-', '/') + ' ・ ' + sets.length + 'セット');
+    const amount = element('b', '合計 ');
+    amount.append(element('span', String(entry.value), 'num'), document.createTextNode(' ' + unit));
+    readout.replaceChildren(title, amount);
+    const before = index ? days.get(entries[index - 1].date) : [];
+    const { delta } = compareSets(ex, sets, before);
+    const comparison = !index ? '表示期間の初回' : delta === null ?
+      (sets.length !== before.length ? '前回とセット数が異なります' : '前回と負荷が異なります') :
+      delta === 0 ? '前回と同じ合計' : '前回比 ' + signed(delta) + unit;
+    change.textContent = (loadLabel ? loadLabel + ' ・ ' : '') + comparison;
+    change.classList.toggle('gain', delta > 0);
+    older.disabled = !index;
+    newer.disabled = index === entries.length - 1;
+  }
+  graph.addEventListener('click', event => {
+    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(graph.getScreenCTM().inverse());
+    const distance = dot => Math.abs(dot.cx.baseVal.value - point.x);
+    selectPoint(dots.reduce((nearest, dot, i) => distance(dot) < distance(dots[nearest]) ? i : nearest, 0));
+  });
+  selectPoint(selected);
+  chart.append(controls, change, graph,
     action('1セット目の推移・記録の編集 ›', () => go('detail', { id: ex.id, from: 'records' }), 'pill'));
   view.append(tools, chart);
   const scroll = element('div', '', 'matrix trend-list');
@@ -3670,7 +3724,7 @@ function renderTrend(exercises) {
   head.append(element('th', '日付'));
   for (let i = 0; i < width; i++) head.append(element('th', (i + 1) + 'set'));
   head.append(element('th', '合計'));
-  for (const { date, value: total } of entries.reverse()) {
+  for (const { date, value: total } of [...entries].reverse()) {
     const row = table.insertRow();
     const stamp = element('th', date.slice(5).replace('-', '/'));
     stamp.prepend(element('small', date.slice(0, 4)));
