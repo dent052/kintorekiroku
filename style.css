@@ -1033,3 +1033,10 @@ dialog.stopwatch{text-align:center}
 .trend-list .point-value small{white-space:nowrap}
 .lifted{display:flex;align-items:center;justify-content:space-between;color:var(--mute);font-size:13px;font-weight:700;margin-top:8px}
 .lifted b{color:var(--ai);font-size:17px}
+
+.stepper.weight-step{display:grid;grid-template-columns:repeat(2,1fr) minmax(82px,1.9fr) repeat(2,1fr);gap:4px}
+.weight-step button.pm{font:700 clamp(15px,4.7vw,21px) var(--num);border-radius:12px;background:#30456d;min-height:50px;min-width:0}
+.weight-step button.pm:first-child,.weight-step button.pm:last-child{background:#3d557e}
+.weight-step .val,.weight-step input{width:100%;font-size:clamp(26px,8vw,38px);padding:0;text-align:center}
+.weight-step .val{text-decoration:underline;text-decoration-color:#8396b7;text-decoration-thickness:2px;text-underline-offset:5px}
+.weight-step small{margin-left:2px;font-size:12px}

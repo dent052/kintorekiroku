@@ -1621,7 +1621,7 @@ function renderTrainPaper() {
   const unit = ex.type === 'time' ? '秒' : '';
   let card = { title: lineText(target, ex), kind: 'goal' };
   if (rest?.verdict && Date.now() < rest.verdictUntil) {
-    card = { num: rest.verdict.value, title: rest.verdict.title, small: rest.verdict.small,
+    card = { num: rest.verdict.value, unit: rest.verdict.unit, title: rest.verdict.title, small: rest.verdict.small,
       kind: 'verdict' + (rest.verdict.pr ? ' pr' : rest.verdict.clear ? ' clear' : '') };
   } else if (done.length > 1 && done.length >= entry.goal) {
     const { total, delta, changes } = compareSets(ex, done, previousSets);
@@ -1667,11 +1667,16 @@ function renderTrainPaper() {
   if (personal && !done.length && !rest?.verdict) {
     card = { kind: 'goal', num: focus.goal, title: '1セット目' };
   }
+  const planned = entry.sets[done.length];
+  const prior = previousSets[done.length];
+  if (ex.type === 'weight' && !rest?.verdict && planned && prior && planned.kg !== prior.kg && done.length < entry.goal) {
+    card = { num: planned.kg, unit: 'kg', title: (done.length + 1) + 'セット目', kind: 'goal' };
+  }
   const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
     (justCompleted && card.kind?.startsWith('verdict') ? ' in' : ''));
   if (card.num !== undefined) {
     const amount = element('span', String(card.num), 'num');
-    if (card.kind === 'goal') amount.dataset.unit = unit || '回';
+    if (card.kind === 'goal' || card.unit) amount.dataset.unit = card.unit || unit || '回';
     slot.append(amount);
   }
   const detail = element('div');
@@ -1697,11 +1702,11 @@ function renderTrainPaper() {
       if (done.length < entry.goal && !rest.verdict) {
         const load = loadText(ex, entry.sets[done.length]);
         const last = previousSets[done.length];
-        if (last && card.kind === 'goal' && card.num !== undefined && upcoming?.changes.at(-1) != null) {
+        if (last && !card.unit && card.kind === 'goal' && card.num !== undefined && upcoming?.changes.at(-1) != null) {
           const prior = element('span', value(ex, last) + (unit || '回') + ' → ', 'rest-prev');
           slot.querySelector(':scope > .num').prepend(prior);
         }
-        if (load) detail.prepend(element('b', load + ' ・ '));
+        if (load && !card.unit) detail.prepend(element('b', load + ' ・ '));
       }
     }
     slot.append(timer);
@@ -1752,7 +1757,8 @@ function renderTrainPaper() {
       number.classList.add('over');
       row.classList.add('broken');
     }
-    if (focus?.id === ex.id && focus.index === index) row.classList.add('picked');
+    if (focus?.id === ex.id && focus.index === index &&
+        (focus.personal || ex.type !== 'weight' || (saved ?? entry.sets[index])?.kg === focus.kg)) row.classList.add('picked');
     row.append(element('span', String(index + 1), 'no'),
       setValue(ex, previousSets[index], 'pv'), number,
       broken ? element('span', index ? signed(changes[index]) + (unit || '回') : '突破', 'set-win') :
@@ -1888,7 +1894,7 @@ function carryToRemaining(ex, set, parent) {
 
 function setLoadControls(ex, set, parent, refresh) {
   if (ex.type === 'weight') {
-    parent.append(stepper('重さ', set.kg ?? 0, 0, 500, 0.5, (kg, direct) => {
+    const change = (kg, direct) => {
       set.kg = kg;
       carryToRemaining(ex, set, parent);
       if (!direct) refresh();
@@ -1897,7 +1903,22 @@ function setLoadControls(ex, set, parent, refresh) {
         renderTrainPaper();
         saveTraining();
       }
-    }, 'kg'));
+    };
+    const group = stepper('重さ', set.kg ?? 0, 0, 500, 0.5, change, 'kg');
+    const row = group.querySelector('.stepper');
+    group.firstChild.remove();
+    row.classList.add('weight-step');
+    row.firstChild.textContent = '−0.5';
+    row.lastChild.textContent = '+0.5';
+    for (const step of [-2.5, 2.5]) {
+      const quick = action(step < 0 ? '−2.5' : '+2.5', () => {
+        change(Math.max(0, Math.min(500, (set.kg ?? 0) + step)));
+      }, 'pm');
+      quick.setAttribute('aria-label', '重さを2.5kg' + (step < 0 ? '減らす' : '増やす'));
+      if (step < 0) row.prepend(quick);
+      else row.append(quick);
+    }
+    parent.append(group);
   }
   if (ex.type === 'band') {
     const chips = element('div', '', 'chips');
@@ -2148,6 +2169,17 @@ function signed(amount) {
   return (amount > 0 ? '＋' : amount < 0 ? '−' : '±') + Math.abs(amount);
 }
 
+function previousMaxKg(id, date) {
+  let max = null;
+  for (const session of state.sessions) {
+    if (session.date >= date) continue;
+    for (const set of session.sets) {
+      if (set.exerciseId === id && set.reps > 0 && set.kg != null) max = Math.max(max ?? 0, set.kg);
+    }
+  }
+  return max;
+}
+
 function completeSet() {
   const entry = currentEntry();
   if (entry.cursor >= entry.goal) return;
@@ -2158,6 +2190,9 @@ function completeSet() {
   const first = !session?.sets.some(item => item.exerciseId === ex.id);
   const result = first ? firstSetResult(state, ex.id, training.date, set) : null;
   const maximum = personalBest(state, set, training.date);
+  const priorKg = ex.type === 'weight' && set.reps > 0 ? previousMaxKg(ex.id, training.date) : null;
+  const heavier = priorKg !== null && set.kg > priorKg &&
+    !session?.sets.some(other => other.exerciseId === ex.id && other.reps > 0 && other.kg >= set.kg);
   if (!session) {
     session = { id: uid('s'), date: training.date, light: training.light,
       note: training.note, toCoach: training.toCoach, sets: [] };
@@ -2225,6 +2260,10 @@ function completeSet() {
       small: total, clear: true };
     navigator.vibrate?.(60);
   }
+  if (heavier) {
+    verdict = { value: set.kg, unit: 'kg', title: '最高重量', small: signed(Math.round((set.kg - priorKg) * 10) / 10) + 'kg', clear: true };
+    navigator.vibrate?.([80, 60, 160]);
+  }
   clearInterval(restInterval);
   const duration = state.settings.restSec * 1000;
   rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500,
@@ -2233,7 +2272,9 @@ function completeSet() {
   render();
   justCompleted = false;
   restInterval = setInterval(updateRest, 250);
-  if (cleared || maximum !== null) {
+  if (heavier) {
+    burst(sets.length, final, priorKg + ' → ' + set.kg + ' kg', '最高重量', true);
+  } else if (cleared || maximum !== null) {
     const best = maximum !== null ? '★ 自己ベスト更新 ' + value(ex, set) + unit : '';
     burst(sets.length, final, cleared ? message : '自己ベスト更新　' + value(ex, set) + unit,
       [cleared && best, (final || !cleared) && total].filter(Boolean).join(' ・ '), hit);
@@ -2492,12 +2533,11 @@ function renderSummary() {
   const played = focus && challengeResult(focus, session?.sets ?? []);
   const podium = element('div', '', 'podium');
   const headline = element('div', '', 'work-count');
-  if (played?.actual !== undefined) podium.append(challengePanel(focus, session.sets));
   podium.append(headline);
   view.append(podium);
   const parts = {};
   let breaks = 0;
-  const highlight = played?.won && {
+  let highlight = played?.won && {
     title: state.exercises.find(ex => ex.id === focus.id).name + ' ・ ' + (focus.index + 1) + 'セット目',
     score: (focus.personal ? played.actual : '+' + (played.actual - focus.old)) + played.unit,
     result: focus.personal ? '目標 ' + focus.goal + played.unit :
@@ -2529,12 +2569,21 @@ function renderSummary() {
     row.dataset.exerciseId = id;
     const name = element('p', '', 'n');
     name.append(partBadge(ex.part), element('span', ex.name));
-    if (bests.includes(id)) name.append(element('em', '自己ベスト'));
+    const priorKg = ex.type === 'weight' ? previousMaxKg(id, training.date) : null;
+    const topKg = priorKg !== null ? Math.max(...sets.map(set => set.reps > 0 ? set.kg : 0)) : 0;
+    const heavier = priorKg !== null && topKg > priorKg;
+    if (heavier) {
+      name.append(element('em', '最高重量 ' + topKg + 'kg'));
+      if (!highlight) highlight = {
+        title: ex.name + ' ・ 最高重量', score: topKg + 'kg', result: priorKg + 'kg → ' + topKg + 'kg',
+        old: priorKg, amount: topKg
+      };
+    } else if (bests.includes(id)) name.append(element('em', '自己ベスト'));
     const before = previousSetsFor(ex, training.date);
     const comparison = compareSets(ex, sets, before);
     const laterBreak = comparison.changes.slice(1).some(change => change > 0) ||
       (sets.length > 1 && comparison.delta > 0);
-    if (cleared || laterBreak) breaks++;
+    if (cleared || laterBreak || heavier) breaks++;
     if (cleared) name.append(element('span', '突破', 'stamp'));
     else if (laterBreak) name.append(element('span', 'セット突破', 'set-break'));
     row.append(name, comparisonTable(ex, sets, before));
@@ -2551,7 +2600,16 @@ function renderSummary() {
     }
     view.append(row);
   }
-  if (played?.actual === undefined) {
+  if (highlight?.amount) {
+    const banner = element('section', '', 'challenge won result-banner');
+    const score = element('div', '', 'challenge-score');
+    score.append(element('span', highlight.old + 'kg'), element('i', '→'),
+      element('strong', String(highlight.amount), 'num'), element('b', 'kg'));
+    banner.append(element('strong', 'BREAK!'), element('p', highlight.title), score);
+    podium.prepend(banner);
+  } else if (played?.actual !== undefined) {
+    podium.prepend(challengePanel(focus, session.sets));
+  } else {
     const banner = element('section', '', 'challenge result-banner' + (breaks ? ' won' : ''));
     banner.append(element('strong', breaks ? 'BREAK!' : ids.length ? 'DONE!' : '今日はここまで'),
       element('p', breaks ? breaks + '種目で突破' : ids.length ? session.sets.length + 'セット' : '完了したセットはありません'));
