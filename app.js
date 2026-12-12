@@ -1169,6 +1169,61 @@ function challengePanel(pick, sets, options) {
   return panel;
 }
 
+function completedHome(today, sets, ids) {
+  const done = new Map();
+  for (const set of sets) {
+    if (!done.has(set.exerciseId)) done.set(set.exerciseId, []);
+    done.get(set.exerciseId).push(set);
+  }
+  const recap = action('', () => go('recap', { date: today }), 'card day-score');
+  recap.setAttribute('aria-label', '今日の記録を見る');
+  const top = element('span', '', 'score-top');
+  top.append(element('b', '今日の記録'), element('span', done.size + '種目 ・ ' + sets.length + 'セット　›'));
+  recap.append(top);
+  for (const [id, rows] of done) {
+    const ex = state.exercises.find(item => item.id === id);
+    if (!ex) continue;
+    const row = element('span', '', 'score-row');
+    const values = element('span', '', 'score-values');
+    const previous = recent(state, id, today, 1)[0]?.sets.filter(set => set.exerciseId === id);
+    rows.forEach((set, i) => {
+      const prior = previous?.[i];
+      const up = prior && loadText(ex, prior) === loadText(ex, set) && value(ex, set) > value(ex, prior);
+      const n = element('span', String(value(ex, set)), up ? 'up' : '');
+      n.setAttribute('aria-label', setText(ex, set));
+      values.append(n);
+    });
+    values.append(element('small', ex.type === 'time' ? '秒' : '回'));
+    const name = element('b', ex.name);
+    const loads = [...new Set(rows.map(set => loadText(ex, set)).filter(Boolean))];
+    if (loads.length) name.append(element('small', loads.join(' / ')));
+    row.append(name, values);
+    recap.append(row);
+  }
+  view.append(recap);
+  const pending = ids.map(id => ({ id, count: done.get(id)?.length ?? 0,
+    goal: plannedSets(id, today) ?? prefill(state, id, today).length })).filter(item => item.count < item.goal);
+  if (pending.length) {
+    const head = element('div', '', 'head');
+    head.append(element('b', '残り' + pending.reduce((sum, p) => sum + p.goal - p.count, 0) + 'セット'),
+      action('種目を変える', () => changeMenu(), 'pill'));
+    const lines = element('div', '', 'lines');
+    for (const { id, count, goal } of pending) {
+      const ex = state.exercises.find(item => item.id === id);
+      const row = action('', () => startWorkout(lightToday(), undefined, id), 'ln tap icon pending-row');
+      row.append(partBadge(ex.part), element('span', ex.name, 'name'),
+        element('b', count + ' / ' + goal), element('span', '›', 'chev'));
+      lines.append(row);
+    }
+    view.append(head, lines);
+  }
+  const launch = element('div', '', 'launch post-launch');
+  launch.append(action('＋ 種目を追加', () => selectTab('exercises'), pending.length ? 'pill suggest' : 'go'));
+  if (pending.length) launch.append(action('続きから', () => startWorkout(), 'go'));
+  else launch.prepend(action('種目を変える', () => changeMenu(), 'pill suggest'));
+  dock.append(launch);
+}
+
 function renderToday() {
   view.replaceChildren();
   dock.replaceChildren();
@@ -1190,6 +1245,34 @@ function renderToday() {
   const resume = training?.date === today;
   const todaySets = state.sessions.filter(s => s.date === today).flatMap(s => s.sets);
   const ids = resume ? training.entries.map(entry => entry.id) : activeMenuExercises(today);
+  if (!resume && todaySets.length) {
+    focusPick = null;
+    completedHome(today, todaySets, ids);
+  } else renderPlan(resume, today, todaySets, ids);
+
+  const news = element('div', '', 'feed');
+  weekHeading(news, today);
+  const { posts, seen } = coachFeed();
+  const [newest] = coachTimeline(state, unreadPosts(posts, seen))
+    .filter(item => Object.hasOwn(coachLabels, item.kind));
+  if (newest) {
+    const card = action('', () => selectTab('coach'), 'card');
+    const body = element('div');
+    const who = element('p', 'コーチ', 'who');
+    who.append(element('small', coachTimeLabel(newest.at, now) + ' ・ ' + coachLabels[newest.kind]));
+    body.append(who, element('p', newest.text, 'preview'));
+    card.append(coachAvatar(), body);
+    news.append(card);
+  }
+  const quick = element('div', '', 'quick');
+  if (!todaySets.length) quick.append(action('今日は休む', () => recordRest(), 'pill'));
+  quick.append(action('体重を記録', () => recordBody(), 'pill'));
+  news.append(quick);
+  view.append(news);
+  fetchFeedback();
+}
+
+function renderPlan(resume, today, todaySets, ids) {
   const head = element('div', '', 'head');
   const hello = !resume && state.templates.length
     ? action('', chooseRoutine, 'hello pill routine-picker') : element('p', '', 'hello');
@@ -1229,11 +1312,6 @@ function renderToday() {
     bar.setAttribute('aria-label', '完了したセット');
     note.append(element('b', exercise.name), element('span', completed + ' / ' + plannedCount + 'セット'), bar);
     view.append(note);
-  } else if (todaySets.length) {
-    const recap = action('', () => go('recap', { date: today }), 'card today-log');
-    recap.append(element('b', '今日の記録を見る'), element('span',
-      new Set(todaySets.map(set => set.exerciseId)).size + '種目 ・ ' + todaySets.length + 'セット ›'));
-    view.append(recap);
   }
   if (ids.length) {
     const column = element('div', '', 'menu-caption');
@@ -1292,27 +1370,6 @@ function renderToday() {
       dock.append(launch);
     }
   }
-
-  const news = element('div', '', 'feed');
-  weekHeading(news, today);
-  const { posts, seen } = coachFeed();
-  const [newest] = coachTimeline(state, unreadPosts(posts, seen))
-    .filter(item => Object.hasOwn(coachLabels, item.kind));
-  if (newest) {
-    const card = action('', () => selectTab('coach'), 'card');
-    const body = element('div');
-    const who = element('p', 'コーチ', 'who');
-    who.append(element('small', coachTimeLabel(newest.at, now) + ' ・ ' + coachLabels[newest.kind]));
-    body.append(who, element('p', newest.text, 'preview'));
-    card.append(coachAvatar(), body);
-    news.append(card);
-  }
-  const quick = element('div', '', 'quick');
-  quick.append(action('今日は休む', () => recordRest(), 'pill'),
-    action('体重を記録', () => recordBody(), 'pill'));
-  news.append(quick);
-  view.append(news);
-  fetchFeedback();
 }
 
 function miniChart(id) {
@@ -1533,7 +1590,7 @@ function activeMenuExercises(date) {
     .filter(id => state.exercises.some(ex => ex.id === id && !ex.archived));
 }
 
-function startWorkout(light = lightToday(), initialSets) {
+function startWorkout(light = lightToday(), initialSets, startId) {
   const date = localDate(new Date());
   const ids = activeMenuExercises(date);
   if (!ids.length) {
@@ -1550,6 +1607,8 @@ function startWorkout(light = lightToday(), initialSets) {
     focus: !light && !session && focusPick && ids.includes(focusPick.id) ? focusPick : null,
     note: session?.note ?? '', toCoach: session?.toCoach === true };
   training.entries = ids.map(id => trainingEntry(id, initialSets ?? plannedSets(id, date)));
+  const first = training.entries.findIndex(entry => startId ? entry.id === startId : entry.cursor < entry.goal);
+  if (first >= 0) training.index = first;
   go('train');
 }
 

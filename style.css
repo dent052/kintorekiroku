@@ -1124,3 +1124,15 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .chosen-list{margin-bottom:10px;gap:6px}
 .chosen-list .pill{color:white;border-color:#7b8aa8;font-size:13px;min-height:40px;flex:none}
 .new-template{flex:none;justify-content:center;margin-top:18px}
+
+.day-score.card{display:block;background:linear-gradient(125deg,#111d38,#233d6c);color:white;padding:8px 17px 12px;margin:16px 0 20px;text-align:left}
+.score-top,.score-row{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:13px 0}
+.score-top span,.score-row small{font:700 12px var(--ja);color:#c2cee5}
+.score-row{border-top:1px solid #ffffff29}
+.score-row b{font-size:15px;overflow-wrap:anywhere}
+.score-row b small{display:block;margin-top:4px}
+.score-values{display:flex;gap:6px 11px;align-items:baseline;justify-content:flex-end;flex-wrap:wrap;max-width:58%;font:700 27px/1.1 var(--num);overflow-wrap:anywhere}
+.score-values .up{color:#ff995e}
+.score-values small{margin-left:-6px}
+.lines .ln.tap.icon.pending-row{grid-template-columns:34px minmax(0,1fr) auto 10px;min-height:66px}
+.post-launch .suggest::before{content:none}
