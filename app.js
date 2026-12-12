@@ -292,6 +292,19 @@ document.addEventListener('visibilitychange', () => {
   // アプリに戻ったときにコーチ便を取り直す（開き直さなくても新着が出る）。
   if (document.visibilityState === 'visible') fetchFeedback();
 });
+let installEvent;
+let installed = false;
+window.addEventListener('beforeinstallprompt', event => {
+  event.preventDefault();
+  installEvent = event;
+});
+window.addEventListener('appinstalled', () => {
+  installed = true;
+  installEvent = null;
+  document.querySelector('.install-entry')?.remove();
+  document.querySelector('dialog.install-guide[open]')?.close();
+});
+
 window.addEventListener('online', () => {
   if (github.dirty) pushData();
 });
@@ -2835,6 +2848,44 @@ function moveItem(items, index, offset) {
   [items[index], items[index + offset]] = [items[index + offset], items[index]];
 }
 
+function installGuide() {
+  const { sheet, content } = homeSheet('ホーム画面に追加');
+  sheet.classList.add('install-guide');
+  const icon = element('img');
+  icon.src = './icon-192.png';
+  icon.alt = '';
+  const intro = element('div', '', 'install-intro');
+  intro.append(icon, element('b', '次のトレーニングは、アイコンをタップして開始。'));
+  content.append(intro);
+  const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const steps = ios ?
+    ['Safariでこのページを開く', '共有メニューから「ホーム画面に追加」を選ぶ', '右上の「追加」をタップ'] :
+    /Android/.test(navigator.userAgent) ?
+      ['Chromeでこのページを開く', '右上の「︙」から「ホーム画面に追加」を選ぶ', '「インストール」か「追加」をタップ'] :
+      ['ChromeまたはEdgeでこのページを開く', 'アドレスバーのインストールアイコン、またはブラウザのメニューからアプリをインストール'];
+  function manual() {
+    const list = element('ol');
+    for (const step of steps) list.append(element('li', step));
+    content.append(list, element('small', 'ブラウザや端末によって、項目名や追加方法が変わります。'));
+  }
+  if (!installEvent) return manual();
+  const button = action('インストール', async () => {
+    const event = installEvent;
+    installEvent = null;
+    button.remove();
+    try {
+      await event.prompt();
+      if ((await event.userChoice).outcome === 'accepted') {
+        if (sheet.open) sheet.close();
+        return;
+      }
+    } catch { /* A browser may have consumed the prompt already. */ }
+    if (sheet.open) manual();
+  }, 'go');
+  content.append(button);
+}
+
 function renderSettings() {
   dock.replaceChildren();
   view.replaceChildren(element('h1', '設定'));
@@ -2871,6 +2922,9 @@ function renderSettings() {
     } catch { toast('効果音の設定を保存できませんでした'); }
   });
   sound.setAttribute('aria-pressed', String(soundEnabled()));
+  if (!installed && !navigator.standalone && !window.matchMedia?.('(display-mode: standalone)').matches) {
+    general.append(action('ホーム画面に追加', installGuide, 'install-entry'));
+  }
   general.append(sound);
   general.append(
     stepper('休憩秒数', state.settings.restSec, 30, 300, 15, value => {

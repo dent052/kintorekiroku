@@ -2,6 +2,8 @@
   "id": "./?app=kintore-2",
   "name": "筋トレ記録",
   "short_name": "筋トレ",
+  "lang": "ja",
+  "description": "前回の自分を超えた瞬間を、セットごとに記録。筋トレの推移と今週の成果を振り返れます。",
   "display": "standalone",
   "start_url": "./",
   "scope": "./",

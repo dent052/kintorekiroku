@@ -706,3 +706,8 @@ dialog.stopwatch{text-align:center}
 .workout-card .card-actions a{background:white;color:var(--ai)}
 .sumrow .set-break{font-size:12px;color:var(--shu);font-weight:900;white-space:nowrap}
 .sumrow .set-break{flex:none;margin-left:auto}
+.install-intro{display:flex;align-items:center;gap:14px}
+.install-intro img{width:64px;height:64px;border-radius:15px}
+.install-guide ol{padding-left:1.5em}
+.install-guide li{margin-bottom:10px}
+.install-guide small{color:#c9d6ee}

@@ -3304,3 +3304,29 @@ test('a later set breakthrough survives in the summary and the share card', asyn
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('install guide uses a single native prompt on request with manual fallback and hides after install', async () => {
+  const { page, errors, close } = await open();
+  await tab(page, '設定').click();
+  const entry = page.locator('.install-entry');
+  await entry.click();
+  assert.ok(await sheet(page).locator('ol').isVisible());
+  await closeSheet(page);
+  await page.evaluate(() => {
+    window.promptCount = 0;
+    const event = new Event('beforeinstallprompt', { cancelable: true });
+    event.prompt = () => { window.promptCount++; };
+    event.userChoice = Promise.resolve({ outcome: 'dismissed' });
+    window.dispatchEvent(event);
+  });
+  await entry.click();
+  assert.equal(await page.evaluate(() => window.promptCount), 0);
+  await sheet(page).getByText('インストール', { exact: true }).click();
+  assert.equal(await page.evaluate(() => window.promptCount), 1);
+  assert.ok(await sheet(page).locator('ol').isVisible());
+  await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
+  assert.equal(await entry.count(), 0);
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.deepEqual(errors, []);
+  await close();
+});
