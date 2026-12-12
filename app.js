@@ -1504,9 +1504,24 @@ function renderTrainPaper() {
   if (card.small) detail.append(element('small', card.small));
   slot.append(detail);
   if (rest) {
-    const timer = element('div', '', 'restbar');
-    timer.append(element('span', '休憩', 'k'), element('span', '', 'num'));
+    const timer = action('', () => {
+      rest.large = !rest.large;
+      dismissVerdict();
+      renderTrainPaper();
+    }, 'restbar pill');
+    timer.setAttribute('aria-pressed', String(!!rest.large));
+    timer.setAttribute('aria-label', rest.large ? '休憩タイマーを戻す' : '休憩タイマーを拡大');
+    timer.append(element('span', '休憩', 'k'), element('span', '', 'num'),
+      element('span', rest.large ? '戻す' : '拡大', 'clock-size'));
+    slot.classList.add('recover');
+    if (rest.large) slot.classList.add('large');
     slot.append(timer);
+    if (!rest.verdict && done.length >= entry.goal) {
+      const next = training.entries[training.index + 1];
+      const upcoming = next && state.exercises.find(item => item.id === next.id);
+      const cue = element('span', upcoming ? '次は ' + upcoming.name : '最後の種目が完了', 'next-cue');
+      slot.append(cue);
+    }
   }
   const track = element('div', '', 'track' + (rest ? '' : ' off'));
   track.append(element('div'));
@@ -2042,8 +2057,10 @@ function updateRest() {
   if (rest.verdict && Date.now() >= rest.verdictUntil) dismissVerdict();
   const bar = view.querySelector('.restbar');
   if (bar) {
-    view.querySelector('.track > div').style.width = Math.max(0, Math.min(100,
-      (rest.end - Date.now()) / rest.duration * 100)) + '%';
+    const fraction = Math.max(0, Math.min(100, (rest.end - Date.now()) / rest.duration * 100));
+    view.querySelector('.track > div').style.width = fraction + '%';
+    bar.style.setProperty('--remaining', fraction + '%');
+    bar.classList.toggle('ready', remaining <= 5);
     bar.querySelector('.num').textContent =
       Math.floor(remaining / 60) + ':' + String(remaining % 60).padStart(2, '0');
   }

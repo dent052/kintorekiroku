@@ -866,3 +866,47 @@ dialog.stopwatch{text-align:center}
 .shoutfx.victory .hit b{background:none;color:#ffd16b;font-size:17px}
 .first-goal{display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--mute);font:700 12px var(--ja)}
 .first-goal .pill{border:1px solid #ffbb9d;color:#a53618;background:#fff0e7;min-height:44px;flex:none;padding:0 12px;font-size:13px}
+
+/* 休憩中は残り時間と次の目標を並べ、タップで遠くから読める表示にする */
+.app[data-mode=train] .slot.recover{
+  --dial:clamp(118px,36vw,162px);
+  grid-template-columns:var(--dial) minmax(0,1fr);
+  grid-template-rows:auto auto;gap:4px 16px;padding:16px;align-content:center
+}
+.slot.recover .restbar{
+  position:relative;isolation:isolate;grid-area:1/1/3/2;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;
+  height:var(--dial);width:var(--dial);border:0;border-radius:50%;gap:0;padding:0;
+  background:conic-gradient(#ff9060 var(--remaining),#fff2 0)
+}
+.slot.recover .restbar::before{content:"";position:absolute;inset:6px;z-index:-1;background:#101c36;border-radius:50%}
+.slot.recover .restbar.ready{background:#7ff0cb}
+.slot.recover .restbar .k,.clock-size{font:700 12px var(--ja);color:#cad7f3}
+.app[data-mode=train] .slot.recover .restbar .num{font:700 calc(var(--dial) * .37)/1 var(--num);margin:1px 0 4px;font-variant-numeric:tabular-nums}
+.app[data-mode=train] .slot.recover>.num{grid-area:1/2;align-self:end;font-size:54px}
+.slot.recover>.num+div{grid-area:2/2;align-self:start}
+.slot.recover>div:first-child{grid-area:1/2/3/3}
+.slot.recover .focus-kicker{font-size:11px}
+.slot.recover .next-cue{grid-column:1/-1;border-top:1px solid #ffffff47;margin-top:8px;padding-top:10px;font-weight:700;font-size:15px}
+.slot.recover+.track{height:0;margin:0}
+.app[data-mode=train] .slot.recover.large{--dial:min(66vw,29dvh,270px);display:flex;flex-direction:column;padding:14px;gap:8px;text-align:center}
+.slot.recover.large .restbar{order:-1}
+.app[data-mode=train] .slot.recover.large>.num,.slot.recover.large>.num+div{align-self:center}
+.slot.recover.large .focus-kicker{display:none}
+.slot.recover.large~.sets,.slot.recover.large~.focus-reminder{display:none}
+.app[data-mode=train] .press .sub{gap:10px}
+.app[data-mode=train] .press .sub button{justify-content:center;border:1px solid #617394;background:#26385d;border-radius:14px}
+.app[data-mode=train] .press .sub button:first-child{flex:1}
+.app[data-mode=train] .press .sub button:last-child{flex:2}
+@media(max-height:760px),(max-width:360px){
+  .app[data-mode=train] .slot.recover{--dial:105px;padding:10px;gap:4px 12px}
+  .app[data-mode=train] .slot.recover>.num{font-size:40px}
+  .slot.recover .restbar::before{inset:4px}
+  .slot.recover .restbar .k,.clock-size{font-size:11px}
+  .app[data-mode=train] .slot.recover.large{--dial:min(60vw,28dvh)}
+}
+.app[data-mode=train] .slot.recover~.sets{margin-top:10px;gap:3px}
+.app[data-mode=train] .slot.recover~.sets .r{min-height:44px}
+.app[data-mode=train] .see:has(.recover.large) .exhead{display:none}
+.app[data-mode=train] .slot.recover.large{margin-top:4px}
+@media(max-height:700px){.app[data-mode=train] .slot.recover.large{--dial:min(60vw,25dvh);padding:8px}}
