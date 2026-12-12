@@ -980,6 +980,7 @@ function plannedSets(id, today) {
 }
 
 // A single personal challenge follows the workout, including a resumed session.
+const pencilIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4z M14 6l4 4"/></svg>';
 let focusPick;
 function challengeOptions(ids, date) {
   const options = [];
@@ -1032,7 +1033,7 @@ function challengePanel(pick, sets, options) {
       }
     }, 'pill edit-focus');
     edit.setAttribute('aria-label', '目標を選ぶ');
-    edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4z M14 6l4 4"/></svg>';
+    edit.innerHTML = pencilIcon;
     top.append(edit);
   }
   const score = element('div', '', 'challenge-score');
@@ -3911,9 +3912,7 @@ function emptyIllustration(coach = false) {
 }
 
 function recordSpark(entries, ups = []) {
-  if (entries.length < 4) {
-    return element('p', '記録 ' + entries.length + '回 ・ 4回から線で伸びを描く', 'few');
-  }
+  if (entries.length < 2) return document.createDocumentFragment();
   const points = entries.slice(-12);
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('class', 'spark');
@@ -4186,30 +4185,25 @@ function renderHistory(dates, exercises) {
   if (state.body.length) kinds.push(['body', '体重']);
   if (state.skips.length) kinds.push(['rest', '休み']);
   if (!kinds.some(([kind]) => kind === historyKind)) historyKind = 'all';
+  const tools = element('div', '', 'record-tools history-tools');
   if (kinds.length > 2) {
-    const filters = element('div', '', 'record-tools history-kinds');
-    for (const [kind, label] of kinds) {
-      const button = action(label, () => {
-        historyKind = kind;
-        historyLimit = 60;
-        if (kind === 'body' || kind === 'rest') recordFilter = '';
-        render();
-        view.scrollTop = 0;
-      });
-      button.setAttribute('aria-pressed', String(kind === historyKind));
-      filters.append(button);
-    }
-    view.append(filters);
+    tools.append(recordSelect('記録の種類', kinds, historyKind, kind => {
+      historyKind = kind;
+      historyLimit = 60;
+      if (kind === 'body' || kind === 'rest') recordFilter = '';
+    }));
   }
-  const tools = element('div', '', 'record-tools');
-  tools.append(recordSelect('月', [['', '全期間'], ...months.map(m => [m, m.replace('-', '年') + '月'])],
+  tools.append(recordSelect('月', [['', '全期間'], ...months.map(m => [m, m.replace('-', '/')])],
     recordMonth, v => { recordMonth = v; historyLimit = 60; }));
   const compact = historyKind === 'body' || historyKind === 'rest';
   if (exercises.length && !compact) tools.append(
     recordSelect('種目で絞り込む', [['', '全種目'], ...exercises.map(ex => [ex.id, ex.name])],
       recordFilter, v => { recordFilter = v; historyLimit = 60; }));
-  if (historyKind === 'body') tools.append(action('体重の推移を見る', () =>
+  if (historyKind === 'body') tools.append(action('推移 ›', () =>
     go('detail', { id: 'body', from: 'records' }), 'pill'));
+  for (const select of tools.querySelectorAll('select')) {
+    if (select.selectedIndex > 0) select.classList.add('filtered');
+  }
   view.append(tools);
   function byDate(items) {
     const result = new Map();
@@ -4262,7 +4256,9 @@ function renderHistory(dates, exercises) {
     edit.append(stamp, element('span', ids.length + '種目 ・ ' +
       sets.filter(set => ids.includes(set.exerciseId)).length + 'セット' +
       (sessions.some(session => session.light) ? ' ・ 軽め' : '') +
-      (skips.length ? ' ・ 休み' : ''), 'top'), element('span', '編集 ›'));
+      (skips.length ? ' ・ 休み' : ''), 'top'));
+    edit.setAttribute('aria-label', dayLabel(date) + ' ' + edit.lastChild.textContent + 'を編集');
+    edit.insertAdjacentHTML('beforeend', pencilIcon);
     row.append(edit);
     const cap = element('div', '', 'history-grid cap');
     for (const title of ['種目', '負荷', '1set', '2set', '3set']) cap.append(element('span', title));
@@ -4275,15 +4271,24 @@ function renderHistory(dates, exercises) {
       const same = list.every(set => loadText(ex, set) === loadText(ex, list[0]));
       summary.append(element('span', ex.name), element('small', same ?
         loadText(ex, list[0]) || (ex.type === 'time' ? '秒' : '自重') : '複数'));
-      for (let i = 0; i < 3; i++) summary.append(element('span', list[i] ? String(value(ex, list[i])) : '—'));
-      summary.append(element('small', list.length > 3 ? '+' + (list.length - 3) : '⌄'));
+      const [prev] = recent(state, id, date, 1);
+      const before = prev?.sets.filter(set => set.exerciseId === id) ?? [];
+      const { changes } = compareSets(ex, list, before);
+      for (let i = 0; i < 3; i++) {
+        const cell = element('span', list[i] ? String(value(ex, list[i])) : '—', 'set-value');
+        if (changes[i] > 0) {
+          cell.classList.add('gain');
+          cell.setAttribute('aria-label', cell.textContent + (ex.type === 'time' ? '秒' : '回') + '、前回比 +' + changes[i]);
+        }
+        summary.append(cell);
+      }
+      summary.append(element('small', list.length > 3 ? '+' + (list.length - 3) : '', 'expand-sets'));
       details.append(summary);
       details.ontoggle = () => {
         if (!details.open || details.children.length > 1) return;
-        const [prev] = recent(state, id, date, 1);
-        details.append(comparisonTable(ex, list, prev?.sets.filter(set => set.exerciseId === id) ?? [],
+        details.append(comparisonTable(ex, list, before,
           ['今回', prev?.date.slice(5).replace('-', '/')]),
-          action('この種目の推移を見る ›', () => openTrend(id), 'trend-link'));
+          action('推移 ›', () => openTrend(id), 'trend-link'));
       };
       row.append(details);
     }

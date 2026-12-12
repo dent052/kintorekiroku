@@ -1276,7 +1276,7 @@ test('one actual first set is drawn as a point and has no miniature line', async
   await tab(page, '記録').click();
   await page.locator('.seg [data-view=analysis]').click();
   const card = page.locator('.xc[data-exercise-id=e1]');
-  assert.equal(await card.locator('.few').textContent(), '記録 1回 ・ 4回から線で伸びを描く');
+  assert.equal(await card.locator('.spark').count(), 0);
   assert.equal(await card.locator('.spark').count(), 0);
   await card.click();
   assert.equal(await page.locator('.chart circle.first').count(), 1);
@@ -3001,7 +3001,7 @@ test('exercise cards show actual loads, first sets, lines, deltas and load-up ma
   await close();
 });
 
-test('sparse exercise and body cards show counts without lines and omit absent deltas', async () => {
+test('exercise and body cards draw lines from two points and omit absent deltas', async () => {
   const now = new Date('2026-10-26T12:00:00Z');
   for (const count of [1, 2, 3]) {
     const data = fixture(now);
@@ -3017,9 +3017,8 @@ test('sparse exercise and body cards show counts without lines and omit absent d
     await page.reload();
     await tab(page, '記録').click();
     await page.locator('.seg [data-view=analysis]').click();
-    assert.deepEqual(await page.locator('.xc .few').allTextContents(),
-      Array(2).fill('記録 ' + count + '回 ・ 4回から線で伸びを描く'));
-    assert.equal(await page.locator('.xc .spark, .xc .xp em').count(), 0);
+    assert.equal(await page.locator('.xc .spark').count(), count >= 2 ? 2 : 0);
+    assert.equal(await page.locator('.xc .xp em').count(), 0);
     const body = page.locator('.xc[data-exercise-id=body]');
     assert.equal(await body.locator('.xh .pi').count(), 0);
     assert.deepEqual(await body.locator('.xs > div').evaluateAll(nodes =>
@@ -3251,7 +3250,7 @@ test('history filters mixed days and loads older entries only on demand', async 
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 320, height: 640 });
   await tab(page, '記録').click();
-  const filter = label => page.locator('.history-kinds').getByText(label, { exact: true }).click();
+  const filter = label => page.getByLabel('記録の種類').selectOption({ label });
   assert.equal(await page.locator('.dc, .rest').count(), 60);
   await page.locator('.more-days').click();
   assert.ok(await page.locator('.rest[data-date="2020-04-01"]').count());
