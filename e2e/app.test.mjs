@@ -601,7 +601,7 @@ test('home has seven week cells and miniature lines from eight actual first sets
 
 test('first use adds an exercise without creating a session; an empty menu opens the picker', async () => {
   const { page, errors, close } = await open();
-  assert.match(await page.textContent('.see'), /まず種目を登録しましょう/);
+  assert.equal(await page.textContent('.starter-title'), 'どこから始める？');
   await press(page, '＋ 新しい種目').click();
   await page.getByLabel('名前', { exact: true }).fill('腕立て伏せ');
   await press(page, '保存').click();
@@ -3148,5 +3148,53 @@ test('history expands in place, filters, and opens daily totals without changing
   await page.waitForSelector('.monthly');
   assert.deepEqual((await stored(page)).sessions, data.sessions);
   assert.deepEqual(errors, []);
+  await close();
+});
+
+test('first run starts a three exercise preset without creating a record', async () => {
+  const { page, close } = await open();
+  assert.equal(await page.evaluate(() => localStorage.getItem('kintore:data')), null);
+  await page.getByRole('button', {name:'各3セット'}).click();
+  await press(page, '3種目で始める').click();
+  await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'train');
+  assert.equal(await page.locator('.sets .r').count(), 3);
+  const data = await stored(page);
+  assert.deepEqual(data.exercises.map(ex => ex.name), ['スクワット', '腕立て伏せ', 'プランク']);
+  assert.equal(data.sessions.length, 0);
+  assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:menu')))).exerciseIds.length, 3);
+  await close();
+});
+
+test('library cancel discards choices and kana search finds katakana names', async () => {
+  const { page, close } = await open();
+  await press(page, '一覧から選ぶ').click();
+  const librarySheet = sheet(page);
+  const query = librarySheet.getByRole('searchbox', { name: '種目名・部位で検索' });
+  await query.fill('すくわっと');
+  assert.deepEqual(await librarySheet.locator('.library-list .row span').allTextContents(), ['スクワット', 'ブルガリアンスクワット', 'バーベルスクワット']);
+  await librarySheet.locator('.library-list .row').first().click();
+  await closeSheet(page);
+  assert.equal(await stored(page), null);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kintore:menu')), null);
+  await press(page, '一覧から選ぶ').click();
+  await sheet(page).getByRole('searchbox').fill('ぷらんく');
+  await sheet(page).locator('.library-list .row').first().click();
+  await sheet(page).getByText('1種目で始める').click();
+  await page.waitForSelector('.counter');
+  assert.equal(await page.textContent('.exname'), 'プランク');
+  assert.equal((await stored(page)).exercises[0].type, 'time');
+  await close();
+});
+
+test('library keeps existing exercises and adds only new selections', async () => {
+  const { page, close } = await open({ data: fixture() });
+  await tab(page, '種目').click();
+  await pill(page, '一覧から追加').click();
+  assert.ok(await sheet(page).locator('.row').filter({hasText: '腕立て伏せ'}).first().isDisabled());
+  await sheet(page).getByText('スクワット', {exact: true}).click();
+  await sheet(page).getByText('1種目を追加').click();
+  const saved = await stored(page);
+  assert.equal(saved.exercises.filter(ex => ex.name === '腕立て伏せ').length, 1);
+  assert.equal(saved.exercises.at(-1).name, 'スクワット');
   await close();
 });

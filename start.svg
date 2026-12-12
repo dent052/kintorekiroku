@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 190 180" fill="none">
+ <defs>
+  <linearGradient id="plate" x2=".25" y2="1"><stop stop-color="#ffae68"/><stop offset=".45" stop-color="#ff6037"/><stop offset="1" stop-color="#cb321c"/></linearGradient>
+  <linearGradient id="bar" x2="0" y2="1"><stop stop-color="#92a5bf"/><stop offset=".38" stop-color="#fff"/><stop offset=".5" stop-color="#bacce4"/><stop offset="1" stop-color="#566889"/></linearGradient>
+  <g id="weight"><rect width="23" height="84" x="31" y="-42" rx="6" fill="#91250e"/><rect width="19" height="84" x="28" y="-42" rx="6" fill="url(#plate)"/><rect width="14" height="57" x="54" y="-28" rx="5" fill="#88200e"/><rect width="12" height="57" x="50" y="-28" rx="5" fill="url(#plate)"/><path d="M33-35v38m21-24v20" stroke="#ffbe84" stroke-width="2.5" stroke-linecap="round"/></g>
+ </defs>
+ <g transform="translate(115 86) rotate(-32)">
+  <path d="M-108-32h39M48-56h42M-126 33h39M-112 45h65M21 58h42" stroke="#597099" stroke-width="1.5"/>
+  <path d="M-104-49h49M72 39h24M-18 50h57" stroke="#ff643e" stroke-width="3"/>
+  <circle r="86" stroke="#425779" stroke-width="1.5" stroke-dasharray="2 6"/>
+  <circle r="74" stroke="#3c5276" stroke-width="9" stroke-dasharray="97 24"/>
+  <rect x="-74" y="-8" width="148" height="16" fill="url(#bar)" rx="4"/>
+  <path d="M-18-6V6M-12-6V6M-6-6V6M0-6V6M6-6V6M12-6V6M18-6V6" stroke="#182641" opacity=".35"/>
+  <use href="#weight"/><use href="#weight" transform="scale(-1 1)"/>
+ </g>
+</svg>
