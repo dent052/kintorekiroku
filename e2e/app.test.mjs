@@ -557,7 +557,7 @@ test('home quick actions open their sheets and light start uses one set per exer
     await complete(page);
     await press(page, '休憩を終える').click();
     assert.equal(await page.locator('.press .counter').count(), 0);
-    if (i < 2) await press(page, '次の種目へ ▶').click();
+    if (i < 2) await page.locator('.jump-next').click();
   }
   await press(page, '◀ 前').click();
   assert.ok(await page.locator('.dots i').last().evaluate(dot => dot.classList.contains('done')));
@@ -1014,7 +1014,7 @@ test('complete immediately saves, shows first-set verdict and rest bar, then sum
   await press(page, '休憩を終える').click();
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 3);
   assert.equal(await page.locator('.press .counter').count(), 0);
-  assert.equal(await press(page, '次の種目へ ▶').count(), 1);
+  assert.equal(await page.locator('.jump-next').count(), 1);
   assert.deepEqual(await page.locator('.nav button').allTextContents(), ['ホーム', '◀ 前', 'メモ']);
   await press(page, '＋ もう1セット').click();
   assert.equal(await page.locator('.counter').count(), 1);
@@ -1025,12 +1025,11 @@ test('complete immediately saves, shows first-set verdict and rest bar, then sum
   await complete(page);
   await press(page, '休憩を終える').click();
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 4);
-  await press(page, '次の種目へ ▶').click();
+  await page.locator('.jump-next').click();
   await press(page, '次 ▶').click();
   await complete(page);
-  assert.equal(await press(page, 'トレーニングを終える').count(), 1);
-  assert.equal(await press(page, '終了').count(), 0);
-  await press(page, 'トレーニングを終える').click();
+  assert.match(await page.locator('.jump-next').textContent(), /バンドロウ/);
+  await finishTraining(page);
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'summary');
   assert.match(await page.textContent('.see'), /今日の記録.*腕立て伏せ.*前回.*プランク.*前回/s);
   assert.doesNotMatch(await page.textContent('.see'), /合計回数|前回より|ライン突破/);
@@ -1040,7 +1039,7 @@ test('complete immediately saves, shows first-set verdict and rest bar, then sum
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:training')), null);
   await press(page, '始める').click();
   assert.equal(await page.locator('.press .counter').count(), 0);
-  assert.equal(await press(page, '次の種目へ ▶').count(), 1);
+  assert.equal(await page.locator('.jump-next').count(), 1);
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 5);
   await press(page, '＋ もう1セット').click();
   assert.equal(await page.locator('.sets .cur .no').textContent(), '5');
@@ -1435,7 +1434,7 @@ test('planned table uses the previous set number and only adds an explicit fourt
   const before = await stored(page);
   assert.equal(before.sessions.at(-1).sets.length, 3);
   assert.equal(await page.locator('.counter, .sets .cur').count(), 0);
-  assert.equal(await press(page, '次の種目へ ▶').count(), 1);
+  assert.equal(await page.locator('.jump-next').count(), 1);
   await page.clock.runFor(10000);
   assert.deepEqual((await stored(page)).sessions, before.sessions);
   await principles(page);
@@ -1447,7 +1446,7 @@ test('planned table uses the previous set number and only adds an explicit fourt
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 3);
   await complete(page);
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 4);
-  assert.equal(await press(page, '次の種目へ ▶').count(), 1);
+  assert.equal(await page.locator('.jump-next').count(), 1);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -2138,7 +2137,7 @@ test('summary shows each exercise and its actual previous sets, PR badges and fi
   await press(page, '次 ▶').click();
   await complete(page);
   await press(page, '休憩を終える').click();
-  await press(page, 'トレーニングを終える').click();
+  await finishTraining(page);
   const rows = page.locator('.sumrow');
   assert.equal(await rows.count(), 2);
   assert.equal(await rows.nth(0).locator('.n').textContent(), '腕立て伏せ自己ベスト突破');
@@ -2186,9 +2185,8 @@ test('top finish counts remaining work from every exercise and saves only comple
     await page.clock.install();
     await press(page, '始める').click();
     await page.locator('.tr-top .end').click();
-    assert.equal(await sheet(page).getAttribute('aria-label'), 'トレーニングを終えますか？');
-    assert.equal(await sheet(page).locator('.msg').textContent(),
-      'まだ 3種目・6セット 残っています。記録したところまで保存されます。');
+    assert.equal(await sheet(page).getAttribute('aria-label'), '残り6セット');
+    assert.equal(await sheet(page).locator('.jl').count(), 3);
     await sheet(page).getByRole('button', { name: '続ける', exact: true }).click();
     await page.waitForFunction(() => !window.history.state?.sheet);
     await complete(page);
@@ -2199,8 +2197,8 @@ test('top finish counts remaining work from every exercise and saves only comple
     await page.waitForFunction(() => !window.history.state?.sheet);
     const before = await stored(page);
     await page.locator('.tr-top .end').click();
-    assert.equal(await sheet(page).locator('.msg').textContent(),
-      'まだ 3種目・5セット 残っています。記録したところまで保存されます。');
+    assert.equal(await sheet(page).getAttribute('aria-label'), '残り5セット');
+    assert.equal(await sheet(page).locator('.jl').count(), 3);
     await principles(page);
     await page.evaluate(() => window.history.back());
     await page.waitForFunction(() => !window.history.state?.sheet);
@@ -2236,7 +2234,7 @@ test('exercise list jumps, shows completion and adds at the end; all planned wor
   await complete(page);
   await press(page, '休憩を終える').click();
   await page.locator('.tr-top .prog').click();
-  assert.equal(await sheet(page).locator('.jl.done small').textContent(), '済み');
+  assert.equal(await sheet(page).locator('.jl.done').count(), 1);
   assert.deepEqual(await sheet(page).locator('.jl .c').allTextContents(), ['1 / 1', '0 / 1', '0 / 1']);
   await sheet(page).locator('.jl[data-exercise-id=e3]').click();
   await page.waitForFunction(() => !window.history.state?.sheet);
@@ -2248,8 +2246,7 @@ test('exercise list jumps, shows completion and adds at the end; all planned wor
   await sheet(page).locator('.jl[data-exercise-id=e2]').click();
   await page.waitForFunction(() => !window.history.state?.sheet);
   await page.locator('.tr-top .prog').click();
-  assert.equal(await sheet(page).locator('.jl.now small').textContent(), 'いまここ');
-  assert.equal(await sheet(page).locator('.jl.now .c').textContent(), '0 / 1');
+  assert.equal(await sheet(page).locator('.jl[aria-current] .c').textContent(), '0 / 1');
   await sheet(page).getByRole('button', { name: '＋ 種目を足す', exact: true }).click();
   await sheet(page).getByRole('button', { name: '足上げ腕立て', exact: true }).click();
   await page.waitForFunction(() => !window.history.state?.sheet);

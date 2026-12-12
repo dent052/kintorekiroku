@@ -1486,17 +1486,32 @@ function moveExercise(offset) {
   render();
 }
 
+function completedSets(entry) {
+  return trainingSession()?.sets.filter(set => set.exerciseId === entry.id).length ?? 0;
+}
+
+// 順番を変えたときは、先送りした種目も候補に戻す。
+function nextUnfinished() {
+  const { entries, index } = training;
+  for (let step = 1; step < entries.length; step++) {
+    const next = (index + step) % entries.length;
+    if (completedSets(entries[next]) < entries[next].goal) return next;
+  }
+  return -1;
+}
+
 function trainingTop() {
   const top = element('div', '', 'tr-top');
   const progress = action('', trainingExercises, 'prog');
   const dots = element('div', '', 'dots');
   if (training.entries.length > 5) dots.classList.add('many');
   training.entries.forEach((entry, index) => {
-    const count = trainingSession()?.sets.filter(set => set.exerciseId === entry.id).length ?? 0;
+    const count = completedSets(entry);
     dots.append(element('i', '', index === training.index ? 'on' :
       count >= entry.goal ? 'done' : ''));
   });
   progress.append(dots, element('span', (training.index + 1) + ' / ' + training.entries.length, 'k'));
+  progress.setAttribute('aria-label', '今日の種目 ' + (training.index + 1) + ' / ' + training.entries.length);
   top.append(progress, action('終了', requestFinishWorkout, 'end'));
   return top;
 }
@@ -1610,8 +1625,8 @@ function renderTrainPaper() {
       }
     }
     slot.append(timer);
-    if (!rest.verdict && done.length >= entry.goal) {
-      const next = training.entries[training.index + 1];
+    if (rest.large && !rest.verdict && done.length >= entry.goal) {
+      const next = training.entries[nextUnfinished()];
       const upcoming = next && state.exercises.find(item => item.id === next.id);
       const cue = element('span', upcoming ? '次は ' + upcoming.name : '最後の種目が完了', 'next-cue');
       slot.append(cue);
@@ -1749,9 +1764,17 @@ function renderTrain() {
       entry.sets[done.length] = { ...done.at(-1) };
       render();
     }));
-    dock.append(sub, checked(training.index === training.entries.length - 1
-      ? action('トレーニングを終える', finishWorkout, 'go')
-      : action('次の種目へ ▶', () => moveExercise(1), 'go')));
+    const next = nextUnfinished();
+    dock.append(sub);
+    if (next < 0) {
+      dock.append(checked(action('トレーニングを終える', finishWorkout, 'go')));
+    } else {
+      const upcoming = state.exercises.find(item => item.id === training.entries[next].id);
+      const jump = action('', () => moveExercise(next - training.index), 'go jump-next');
+      jump.setAttribute('aria-label', '次の種目へ ' + upcoming.name);
+      jump.append(element('span', upcoming.name), element('span', '→'));
+      dock.append(checked(jump));
+    }
   } else {
     const set = entry.sets[entry.cursor];
     setLoadControls(ex, set, dock, () => {
@@ -2208,25 +2231,33 @@ function trainingMore() {
   content.append(label, coach);
 }
 
-function trainingExercises() {
-  dismissVerdict();
-  const { sheet, content } = homeSheet('今日の種目');
+function exerciseProgress(sheet, content, unfinishedOnly = false) {
   training.entries.forEach((entry, index) => {
-    const ex = state.exercises.find(ex => ex.id === entry.id);
-    const count = trainingSession()?.sets.filter(set => set.exerciseId === entry.id).length ?? 0;
+    const count = completedSets(entry);
     const done = count >= entry.goal;
-    const now = index === training.index;
+    if (done && unfinishedOnly) return;
+    const ex = state.exercises.find(ex => ex.id === entry.id);
     const row = action('', () => {
       training.index = index;
       sheet.close();
       render();
-    }, 'jl' + (done ? ' done' : now ? ' now' : ''));
+    }, 'jl' + (done ? ' done' : ''));
     row.dataset.exerciseId = entry.id;
+    if (index === training.index) row.setAttribute('aria-current', 'step');
+    row.setAttribute('aria-label', ex.name + ' ' + count + ' / ' + entry.goal + 'セット' + (done ? ' 完了' : ''));
     const name = element('span', ex.name);
-    if (done || now) name.append(element('small', done ? '済み' : 'いまここ'));
-    row.append(name, element('span', count + ' / ' + entry.goal, 'c'));
+    const bar = element('i');
+    bar.style.setProperty('--done', Math.min(100, count / entry.goal * 100) + '%');
+    name.append(bar);
+    row.append(partBadge(ex.part), name, element('span', count + ' / ' + entry.goal, 'c'));
     content.append(row);
   });
+}
+
+function trainingExercises() {
+  dismissVerdict();
+  const { sheet, content } = homeSheet('今日の種目');
+  exerciseProgress(sheet, content);
   content.append(action('＋ 種目を足す', () => {
     content.replaceChildren();
     const available = state.exercises.filter(item => !item.archived &&
@@ -2262,18 +2293,14 @@ function trainingExercises() {
 
 function requestFinishWorkout() {
   dismissVerdict();
-  const remaining = training.entries.map(entry => Math.max(0, entry.goal -
-    (trainingSession()?.sets.filter(set => set.exerciseId === entry.id).length ?? 0)));
-  const exercises = remaining.filter(count => count > 0).length;
-  if (!exercises) {
+  const remaining = training.entries.reduce((n, entry) => n + Math.max(0, entry.goal - completedSets(entry)), 0);
+  if (!remaining) {
     finishWorkout();
     return;
   }
-  const { sheet, content } = homeSheet('トレーニングを終えますか？');
-  content.append(element('p', 'まだ ' + exercises + '種目・' +
-    remaining.reduce((sum, count) => sum + count, 0) +
-    'セット 残っています。記録したところまで保存されます。', 'msg'),
-  action('ここまでで終える', () => {
+  const { sheet, content } = homeSheet('残り' + remaining + 'セット');
+  exerciseProgress(sheet, content, true);
+  content.append(action('ここまでで終える', () => {
     // シートの履歴を戻してから、トレーニングをまとめに置き換える。
     window.addEventListener('popstate', finishWorkout, { once: true });
     sheet.close();
