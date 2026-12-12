@@ -1026,3 +1026,10 @@ dialog.stopwatch{text-align:center}
 .trend-list .point-value[aria-current]{color:white;background:var(--ai)}
 .trend-list .point-value[aria-current] small{color:#dce7fa}
 .trend-detail{margin:14px auto;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}
+
+.trend-metrics{margin:0 0 10px;gap:6px}
+.trend-metrics button{flex:1;font-size:14px;font-weight:700;min-height:42px;color:var(--mute);border-bottom:3px solid var(--hair)}
+.trend-metrics [aria-pressed=true]{border-color:var(--shu);color:var(--ai)}
+.trend-list .point-value small{white-space:nowrap}
+.lifted{display:flex;align-items:center;justify-content:space-between;color:var(--mute);font-size:13px;font-weight:700;margin-top:8px}
+.lifted b{color:var(--ai);font-size:17px}

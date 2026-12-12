@@ -29,6 +29,7 @@ let recordFilter = '';
 let historyKind = 'all';
 let historyLimit = 60;
 let trendId = '';
+let trendMetric = 'reps';
 let trendSet = 0;
 let trendDate = '';
 let trendPeriod = '';
@@ -2537,6 +2538,11 @@ function renderSummary() {
     if (cleared) name.append(element('span', '突破', 'stamp'));
     else if (laterBreak) name.append(element('span', 'セット突破', 'set-break'));
     row.append(name, comparisonTable(ex, sets, before));
+    if (ex.type === 'weight') {
+      const volume = element('p', '総重量 ', 'lifted');
+      volume.append(element('b', liftedWeight(sets).toLocaleString('ja-JP') + ' kg'));
+      row.append(volume);
+    }
     if (target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
       const after = line(state, id, localDate(next));
       const coming = element('p', '次回 ', 'next-target');
@@ -2923,15 +2929,16 @@ function growthChart(entries, ex, today) {
     points.flatMap(point => [point.value, ...point.others]);
   const min = body ? Math.floor(Math.min(...values) - 1) : Math.min(...values);
   const max = body ? Math.ceil(Math.max(...values) + 1) : Math.max(...values);
+  const left = body ? 0 : Math.max(32, String(max).length * 8 + 8, String(min).length * 8 + 8);
   const dateNumber = date => new Date(date + 'T12:00:00').getTime();
   const first = dateNumber(points[0].date);
   const last = dateNumber(points.at(-1).date);
   const x = point => first === last ? (body ? 158 : 172) :
-    (body ? 0 : 32) + (dateNumber(point.date) - first) / (last - first) * (body ? 316 : 280);
+    left + (dateNumber(point.date) - first) / (last - first) * (body ? 316 : 312 - left);
   const y = point => min === max ? (body ? 95 : 87) :
     (body ? 160 : 136) - (point.value - min) / (max - min) * (body ? 130 : 98);
   for (const height of body ? [30, 95, 160] : [38, 136]) {
-    add('line', { x1: body ? 0 : 22, y1: height, x2: 316, y2: height, stroke: 'var(--hair)' });
+    add('line', { x1: body ? 0 : left - 6, y1: height, x2: 316, y2: height, stroke: 'var(--hair)' });
   }
   if (body) {
     for (const point of points) {
@@ -4224,11 +4231,16 @@ function recordSelect(label, options, selected, update) {
 }
 
 function openTrend(id, set = 0, date = '') {
+  trendMetric = 'reps';
   trendSet = set;
   trendDate = date;
   trendId = id;
   trendPeriod = '';
   view.querySelector('.seg [data-view="exercise"]').click();
+}
+
+function liftedWeight(sets) {
+  return Math.round(sets.reduce((total, set) => total + set.kg * set.reps, 0) * 100) / 100;
 }
 
 function renderTrend(exercises) {
@@ -4240,8 +4252,13 @@ function renderTrend(exercises) {
   }
   trendId = ex.id;
   const tools = element('div', '', 'record-tools');
-  tools.append(recordSelect('種目', exercises.map(item => [item.id, item.name]), trendId, id => trendId = id),
-    recordSelect('期間', [['', '全期間'], ['4', '直近4回'], ['12', '直近12回']], trendPeriod, v => trendPeriod = v));
+  tools.append(recordSelect('種目', exercises.map(item => [item.id, item.name]), trendId, id => {
+    trendId = id;
+    trendMetric = 'reps';
+    trendSet = 0;
+    trendDate = '';
+  }), recordSelect('期間', [['', '全期間'], ['4', '直近4回'], ['12', '直近12回']], trendPeriod, v => trendPeriod = v));
+  if (ex.type !== 'weight') trendMetric = 'reps';
   try {
     localStorage.setItem('kintore:trendId', trendId);
     localStorage.setItem('kintore:trendPeriod', trendPeriod);
@@ -4253,8 +4270,25 @@ function renderTrend(exercises) {
   }
   const dates = [...days.keys()].sort().slice(-Number(trendPeriod));
   const width = Math.max(...dates.map(date => days.get(date).length));
-  const unit = ex.type === 'time' ? '秒' : '回';
+  const weighted = trendMetric !== 'reps';
+  const peak = trendMetric === 'kg';
+  const aggregate = peak ? '最大' : '合計';
+  const unit = weighted ? 'kg' : ex.type === 'time' ? '秒' : '回';
+  function measure(sets) {
+    if (peak) return Math.max(0, ...sets.filter(set => set.reps > 0).map(set => set.kg));
+    if (weighted) return liftedWeight(sets);
+    return compareSets(ex, sets, []).total;
+  }
   const chart = element('section', '', 'trend set-trend');
+  if (ex.type === 'weight') {
+    const metrics = element('div', '', 'record-tools trend-metrics');
+    for (const [key, label] of [['reps', '回数'], ['kg', '重量'], ['volume', '総重量']]) {
+      const button = action(label, () => { trendMetric = key; render(); });
+      button.setAttribute('aria-pressed', String(trendMetric === key));
+      metrics.append(button);
+    }
+    chart.append(metrics);
+  }
   const modes = element('div', '', 'record-tools trend-modes');
   const controls = element('div', '', 'record-tools trend-controls');
   const readout = element('div', '', 'trend-reading');
@@ -4276,12 +4310,12 @@ function renderTrend(exercises) {
   let entries, dots, selected, column, currentCell;
   const cells = new Map();
   for (let i = 0; i <= width; i++) {
-    modes.append(action(i ? i + 'セット' : '合計', () => draw(i, entries[selected].date)));
+    modes.append(action(i ? i + 'セット' : aggregate, () => draw(i, entries[selected].date)));
   }
   const head = table.insertRow();
   head.append(element('th', '日付'));
   for (let i = 1; i <= width; i++) head.append(element('th', i + 'set'));
-  head.append(element('th', '合計'));
+  head.append(element('th', aggregate));
   for (const date of [...dates].reverse()) {
     const row = table.insertRow();
     const stamp = element('th', date.slice(5).replace('-', '/'));
@@ -4298,14 +4332,15 @@ function renderTrend(exercises) {
         cell.textContent = '—';
         continue;
       }
-      const amount = col ? value(ex, set) : compareSets(ex, sets, []).total;
+      const amount = measure(col ? [set] : sets);
       const button = action(String(amount), () => {
         draw(col, date);
         view.scrollTop = 0;
       }, 'pill point-value');
-      const weight = col ? loadText(ex, set) : '';
+      const weight = !col ? '' : !weighted ? loadText(ex, set) :
+        peak ? set.reps + '回' : set.kg + '×' + set.reps;
       if (weight) button.append(element('small', weight));
-      button.setAttribute('aria-label', date + ' ' + (col ? col + 'セット目' : '合計') + ' ' + weight + ' ' + amount + unit);
+      button.setAttribute('aria-label', date + ' ' + (col ? col + 'セット目' : aggregate) + ' ' + weight + ' ' + amount + unit);
       cell.append(button);
       targets[col] = button;
     }
@@ -4321,11 +4356,11 @@ function renderTrend(exercises) {
       const all = days.get(day);
       if (col && !all[col - 1]) continue;
       const sets = col ? [all[col - 1]] : all;
-      entries.push({ date: day, sets, value: compareSets(ex, sets, []).total,
-        others: [], load: load(state, ex, sets[0]) });
+      entries.push({ date: day, sets, value: measure(sets),
+        others: [], load: weighted ? 0 : load(state, ex, sets[0]) });
     }
     const graph = growthChart(entries, ex, localDate(new Date()));
-    graph.setAttribute('aria-label', ex.name + ' ' + (col ? col + 'セット目' : '日別合計'));
+    graph.setAttribute('aria-label', ex.name + ' ' + (col ? col + 'セット目' : aggregate + unit));
     dots = [...graph.querySelectorAll('circle.first')];
     graph.addEventListener('click', event => {
       const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(graph.getScreenCTM().inverse());
@@ -4343,17 +4378,21 @@ function renderTrend(exercises) {
     selected = index;
     dots[index].classList.add('selected');
     const entry = entries[index];
+    trendDate = entry.date;
+    trendSet = column;
     currentCell?.removeAttribute('aria-current');
     currentCell = cells.get(entry.date)[column];
     currentCell.setAttribute('aria-current', 'true');
     const loads = [...new Set(entry.sets.map(set => loadText(ex, set)))];
-    const weight = loads.length > 1 ? '複数負荷' : loads[0];
+    const weight = !weighted ? (loads.length > 1 ? '複数負荷' : loads[0]) :
+      column ? entry.sets[0].kg + 'kg × ' + entry.sets[0].reps + '回' : '';
     const title = element('small', entry.date.replaceAll('-', '/'));
     const amount = element('b');
     amount.append(element('span', String(entry.value), 'num'), document.createTextNode(' ' + unit));
     readout.replaceChildren(title, amount);
     const before = entries[index - 1]?.sets ?? [];
-    const { delta } = compareSets(ex, entry.sets, before);
+    const delta = weighted ? (index ? Math.round((entry.value - entries[index - 1].value) * 100) / 100 : null)
+      : compareSets(ex, entry.sets, before).delta;
     const comparison = !index ? '' : delta !== null ? signed(delta) + unit :
       entry.sets.length !== before.length ? 'セット数変更' : '負荷変更';
     change.textContent = [weight, comparison].filter(Boolean).join(' ・ ');
@@ -4362,8 +4401,6 @@ function renderTrend(exercises) {
     newer.disabled = index === entries.length - 1;
   }
   draw(trendSet <= width ? trendSet : 0, trendDate);
-  trendSet = 0;
-  trendDate = '';
 }
 
 function renderHistory(dates, exercises) {
