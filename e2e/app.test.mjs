@@ -3499,6 +3499,7 @@ test('reuse a past session keeps its set counts, uses current prefill, and prote
 test('BREAK preview is optional, supports reduced motion and never writes a sample record', async () => {
   const { page, errors, close } = await open();
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.getByRole('button', {name:'その他', exact:true}).click();
   await page.locator('.preview-break').click();
   const fx = page.locator('.shoutfx');
   assert.equal(await fx.getAttribute('data-level'), '3');

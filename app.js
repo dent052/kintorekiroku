@@ -510,7 +510,7 @@ let swipeStart = null;
 app.addEventListener('touchstart', event => {
   const touch = event.touches[0];
   swipeStart = event.touches.length === 1 &&
-    !event.target.closest('input, textarea, select, .chips, .matrix')
+    !event.target.closest('input, textarea, select, .chips, .matrix, .trend-modes')
     ? { x: touch.clientX, y: touch.clientY, t: Date.now() } : null;
 }, { passive: true });
 app.addEventListener('touchcancel', () => { swipeStart = null; });
@@ -861,6 +861,10 @@ function welcome() {
   brand.append(icon, element('b', '筋トレ記録'));
   const more = action('•••', () => {
     const { sheet, content } = homeSheet('その他の記録');
+    content.append(action('BREAK! を体験', () => {
+      window.addEventListener('popstate', previewBreak, { once: true });
+      sheet.close();
+    }, 'row preview-break'));
     for (const [title, open] of [['体重を記録', () => recordBody()], ['今日は休む', () => recordRest()]]) {
       content.append(action(title, () => {
         window.addEventListener('popstate', open, { once: true });
@@ -2615,21 +2619,22 @@ function showWorkoutCard(stats, highlight) {
     if (url) URL.revokeObjectURL(url);
     const canvas = workoutCard({ ...stats, highlight: selected ? highlight : null });
     const actions = element('div', '', 'card-actions');
+    const download = element('a', '画像を保存');
+    download.download = 'workout-' + stats.date + '.png';
+    download.setAttribute('aria-disabled', 'true');
+    actions.append(download);
     preview.replaceChildren(canvas, actions);
     canvas.toBlob(blob => {
       if (!sheet.open || !canvas.isConnected) return;
       if (!blob) {
-        actions.append(element('p', '画像を作れませんでした。もう一度お試しください'));
+        actions.replaceChildren(element('p', '画像を作れませんでした。もう一度お試しください'));
         return;
       }
-      const name = 'workout-' + stats.date + '.png';
-      const download = element('a', '画像を保存');
-      download.download = name;
+      download.removeAttribute('aria-disabled');
       url = URL.createObjectURL(blob);
       download.href = url;
-      actions.append(download);
       if (!navigator.share || !navigator.canShare) return;
-      const files = [new File([blob], name, { type: 'image/png' })];
+      const files = [new File([blob], download.download, { type: 'image/png' })];
       if (navigator.canShare({ files })) actions.append(action('共有する', async () => {
         try {
           await navigator.share({ files });
@@ -2640,6 +2645,78 @@ function showWorkoutCard(stats, highlight) {
     }, 'image/png');
   }
   draw(false);
+}
+
+function workoutHighlights(ex, sets, before, comparison, cleared, priorKg, focus) {
+  const wins = [];
+  function add(label, old, amount, unit, set, goal = false) {
+    const delta = Math.round((amount - old) * 10) / 10;
+    const score = goal || unit === 'kg' ? amount + unit : '+' + delta + unit;
+    const baseline = (goal ? '目標 ' : '') + old + unit;
+    wins.push({ title: ex.name + ' ・ ' + label, score, baseline, amount, unit,
+      result: baseline + ' → ' + amount + unit, set, final: set === sets.length,
+      picked: focus?.id === ex.id && focus.index === set - 1 && unit !== 'kg' && label !== '合計' });
+  }
+  if (priorKg !== null) {
+    const peak = Math.max(...sets.map(set => set.reps > 0 ? set.kg : 0));
+    if (peak > priorKg) add('最高重量', priorKg, peak, 'kg', sets.findIndex(s => s.kg === peak && s.reps > 0) + 1);
+  }
+  const unit = ex.type === 'time' ? '秒' : '回';
+  comparison.changes.forEach((gain, i) => {
+    if (i === 0 ? !cleared : !(gain > 0)) return;
+    const personal = !i && focus?.personal && focus.id === ex.id;
+    const goal = personal || !(gain > 0);
+    const old = personal ? focus.goal : goal ? line(state, ex.id, training.date).value : value(ex, before[i]);
+    add((i + 1) + 'セット目', old, value(ex, sets[i]), unit, i + 1, goal);
+  });
+  if (sets.length > 1 && comparison.delta > 0) {
+    add('合計', comparison.previous, comparison.total, unit, sets.length);
+  }
+  return wins;
+}
+
+function victoryPanel(wins, onSelect) {
+  const banner = element('section', '', 'challenge won result-banner victories');
+  const top = element('div', '', 'challenge-top');
+  const title = element('p');
+  const score = element('div', '', 'challenge-score');
+  const page = element('span');
+  let index = training.winIndex ?? Math.max(0, wins.findIndex(item => item.picked));
+  function show(i) {
+    index = (i + wins.length) % wins.length;
+    training.winIndex = index;
+    const win = wins[index];
+    page.textContent = (index + 1) + ' / ' + wins.length;
+    title.textContent = win.title;
+    score.replaceChildren(element('span', win.baseline), element('i', '→'),
+      element('strong', String(win.amount), 'num'), element('b', win.unit));
+    onSelect(win);
+  }
+  const replay = action('BREAK!', () => {
+    const win = wins[index];
+    burst(win.set, win.final, win.result, win.title, true);
+  }, 'pill replay');
+  replay.setAttribute('aria-label', 'BREAK! をもう一度見る');
+  top.append(replay);
+  if (wins.length > 1) {
+    const previous = action('‹', () => show(index - 1), 'pill');
+    const next = action('›', () => show(index + 1), 'pill');
+    previous.setAttribute('aria-label', '前の突破記録');
+    next.setAttribute('aria-label', '次の突破記録');
+    top.append(previous, page, next);
+    let start;
+    banner.addEventListener('touchstart', e => { start = e.touches[0]; }, { passive: true });
+    banner.addEventListener('touchend', e => {
+      const dx = e.changedTouches[0].clientX - start.clientX;
+      if (Math.abs(dx) > 50 && Math.abs(dx) > Math.abs(e.changedTouches[0].clientY - start.clientY) * 2) {
+        show(index + (dx < 0 ? 1 : -1));
+      }
+    }, { passive: true });
+  }
+  title.setAttribute('aria-live', 'polite');
+  banner.append(top, title, score);
+  show(index);
+  return banner;
 }
 
 function renderSummary() {
@@ -2659,19 +2736,15 @@ function renderSummary() {
   view.append(podium);
   const parts = {};
   let breaks = 0;
-  let highlight = played?.won && {
-    title: state.exercises.find(ex => ex.id === focus.id).name + ' ・ ' + (focus.index + 1) + 'セット目',
-    score: (focus.personal ? played.actual : '+' + (played.actual - focus.old)) + played.unit,
-    result: focus.personal ? '目標 ' + focus.goal + played.unit :
-      focus.old + played.unit + ' → ' + played.actual + played.unit
-  };
+  const wins = [];
+  let highlight;
   if (ids.length) {
     const tools = element('div', '', 'result-tools');
     tools.append(action('記録カード', () => showWorkoutCard({
-    date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
-    exercises: ids.length, sets: session.sets.length,
-    bests: new Set(bests).size, breaks
-  }, highlight), 'pill card-open'));
+      date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
+      exercises: ids.length, sets: session.sets.length,
+      bests: new Set(bests).size, breaks
+    }, highlight), 'pill card-open'));
     if (ids.some(id => state.exercises.some(ex => ex.id === id && !ex.archived))) {
       tools.append(action('メニュー保存', () => bookmarkWorkout([session]), 'pill bookmark'));
     }
@@ -2692,20 +2765,15 @@ function renderSummary() {
     const name = element('p', '', 'n');
     name.append(partBadge(ex.part), element('span', ex.name));
     const priorKg = ex.type === 'weight' ? previousMaxKg(id, training.date) : null;
-    const topKg = priorKg !== null ? Math.max(...sets.map(set => set.reps > 0 ? set.kg : 0)) : 0;
-    const heavier = priorKg !== null && topKg > priorKg;
-    if (heavier) {
-      name.append(element('em', '最高重量 ' + topKg + 'kg'));
-      if (!highlight) highlight = {
-        title: ex.name + ' ・ 最高重量', score: topKg + 'kg', result: priorKg + 'kg → ' + topKg + 'kg',
-        old: priorKg, amount: topKg
-      };
-    } else if (bests.includes(id)) name.append(element('em', '自己ベスト'));
     const before = previousSetsFor(ex, training.date);
     const comparison = compareSets(ex, sets, before);
-    const laterBreak = comparison.changes.slice(1).some(change => change > 0) ||
-      (sets.length > 1 && comparison.delta > 0);
-    if (cleared || laterBreak || heavier) breaks++;
+    const results = workoutHighlights(ex, sets, before, comparison, cleared, priorKg, focus);
+    const weightRecord = results.find(item => item.unit === 'kg');
+    if (weightRecord) name.append(element('em', '最高重量 ' + weightRecord.score));
+    else if (bests.includes(id)) name.append(element('em', '自己ベスト'));
+    if (results.length) breaks++;
+    wins.push(...results);
+    const laterBreak = results.some(item => item.unit !== 'kg' && item.set > 1);
     if (cleared) name.append(element('span', '突破', 'stamp'));
     else if (laterBreak) name.append(element('span', 'セット突破', 'set-break'));
     row.append(name, comparisonTable(ex, sets, before));
@@ -2722,13 +2790,8 @@ function renderSummary() {
     }
     view.append(row);
   }
-  if (highlight?.amount) {
-    const banner = element('section', '', 'challenge won result-banner');
-    const score = element('div', '', 'challenge-score');
-    score.append(element('span', highlight.old + 'kg'), element('i', '→'),
-      element('strong', String(highlight.amount), 'num'), element('b', 'kg'));
-    banner.append(element('strong', 'BREAK!'), element('p', highlight.title), score);
-    podium.prepend(banner);
+  if (wins.length) {
+    podium.prepend(victoryPanel(wins, item => { highlight = item; }));
   } else if (played?.actual !== undefined) {
     podium.prepend(challengePanel(focus, session.sets));
   } else {

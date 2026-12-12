@@ -1079,3 +1079,13 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .rhythm-actions{display:flex;gap:10px;margin-top:6px}
 .rhythm-actions .go{flex:1}
 .day-options [aria-pressed=true],.rhythm-actions .pill[aria-pressed=true]{background:white;color:var(--ai)}
+
+.victories .challenge-top{justify-content:flex-start;gap:6px}
+.victories .challenge-top .pill{width:40px;height:40px;justify-content:center;font-size:24px;border-radius:50%;padding:0}
+.victories .challenge-top .replay{width:auto;border:0;background:none;color:#fff0b1;margin-right:auto;font:italic 900 clamp(29px,9vw,42px)/1 'Barlow Condensed',sans-serif}
+.victories .replay::after{content:'';margin-left:4px;border:solid transparent;border-width:6px 0 6px 10px;border-left-color:#fff0b1}
+.victories .challenge-top span{font:700 13px var(--ja);color:white;text-shadow:0 1px 4px #341218}
+.victories p{margin-top:6px}
+.victories .challenge-score{flex-wrap:wrap}
+@media(max-width:355px){.victories{padding-inline:12px}.victories .challenge-top{gap:4px}.victories .challenge-top .pill:not(.replay){width:36px;height:36px}}
+.card-actions a[aria-disabled=true]{opacity:.5;pointer-events:none}
