@@ -3377,13 +3377,13 @@ test('trend points and arrows navigate by date, avoid comparisons for changed lo
   await page.locator('[data-view=exercise]').click();
   await page.locator('.record-tools select').first().selectOption('e2');
   await page.getByLabel('期間').selectOption('4');
-  assert.match(await page.locator('.trend-change').textContent(), /負荷は複数.*前回と負荷が異なります/);
+  assert.match(await page.locator('.trend-change').textContent(), /複数負荷.*負荷変更/);
   assert.ok(await page.getByLabel('次の記録', { exact: true }).isDisabled());
   await page.locator('.trend circle.first').first().click();
   assert.ok(await page.getByLabel('前の記録', { exact: true }).isDisabled());
   assert.ok((await page.locator('.trend-reading').textContent()).includes(data.sessions.at(-4).date.replaceAll('-', '/')));
   await page.getByLabel('次の記録', { exact: true }).click();
-  assert.match(await page.locator('.trend-change').textContent(), /前回と同じ合計/);
+  assert.match(await page.locator('.trend-change').textContent(), /±0回/);
   await page.reload();
   await tab(page, '記録').click();
   assert.equal(await page.locator('.record-tools select').first().inputValue(), 'e2');

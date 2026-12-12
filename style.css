@@ -399,7 +399,7 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .matrix small{display:block;font-size:11px;color:var(--mute);overflow-wrap:anywhere;max-width:90px}
 .matrix .gain,.comparison .gain{color:#08664e}
 .trend-list tr+tr{border-top:1px solid var(--hair)}
-.trend-list td{padding:9px 4px}
+.trend-list td{padding:0 1px}
 .rest{display:flex;gap:5px;align-items:center;padding:6px 11px;min-height:44px;font-size:13px;color:var(--mute);font-weight:700}
 .rest .num{font-size:20px;color:var(--mute);width:22px;text-align:left}
 .pill.add{min-height:36px;font-size:13px}
@@ -1015,3 +1015,14 @@ dialog.stopwatch{text-align:center}
 .routine-edit .actions{grid-column:1/-1;justify-content:flex-end}
 .routine-edit .actions button{min-width:44px}
 .routine-edit select{border-radius:10px;background:var(--ai);width:auto}
+
+.trend-modes{position:relative;margin:0 0 14px;gap:3px;padding:3px;background:#edf1f8;border-radius:12px;overflow-x:auto}
+.trend-modes button{flex:1 0 auto;white-space:nowrap;min-height:38px;padding:0 8px;font-size:13px;font-weight:700;border-radius:10px;color:var(--mute)}
+.trend-modes [aria-pressed=true]{background:var(--ai);color:white}
+.set-trend .trend-reading .num{font-size:50px}
+.set-trend .trend-change{min-height:20px;margin:4px 0 -6px}
+.set-trend .chart{margin:0;display:block}
+.trend-list .point-value{display:block;padding:0 3px;border:none;min-height:48px;width:100%;font:inherit;border-radius:10px}
+.trend-list .point-value[aria-current]{color:white;background:var(--ai)}
+.trend-list .point-value[aria-current] small{color:#dce7fa}
+.trend-detail{margin:14px auto;min-height:44px;max-width:100%;white-space:normal;overflow-wrap:anywhere}

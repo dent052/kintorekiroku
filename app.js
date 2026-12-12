@@ -29,6 +29,8 @@ let recordFilter = '';
 let historyKind = 'all';
 let historyLimit = 60;
 let trendId = '';
+let trendSet = 0;
+let trendDate = '';
 let trendPeriod = '';
 let calendarMonth = null; // 'YYYY-MM' shown in the records calendar; null = this month
 try {
@@ -2636,7 +2638,7 @@ function weeklyReport(today) {
     report.append(heading, stats);
     if (moves.size) {
       for (const { ex, gain, i, date, set, old } of moves.values()) {
-        const row = action('', () => openTrend(ex.id), 'pill gain-row');
+        const row = action('', () => openTrend(ex.id, i + 1, date), 'pill gain-row');
         const name = element('div');
         const unit = ex.type === 'time' ? '秒' : '回';
         name.append(element('b', ex.name), element('small',
@@ -4221,7 +4223,9 @@ function recordSelect(label, options, selected, update) {
   return select;
 }
 
-function openTrend(id) {
+function openTrend(id, set = 0, date = '') {
+  trendSet = set;
+  trendDate = date;
   trendId = id;
   trendPeriod = '';
   view.querySelector('.seg [data-view="exercise"]').click();
@@ -4247,80 +4251,119 @@ function renderTrend(exercises) {
     const sets = session.sets.filter(set => set.exerciseId === ex.id);
     if (sets.length) days.set(session.date, [...(days.get(session.date) ?? []), ...sets]);
   }
-  const entries = [...days.keys()].sort().slice(-Number(trendPeriod)).map(date => {
-    const sets = days.get(date);
-    return { date, value: compareSets(ex, sets, []).total, others: [], load: load(state, ex, sets[0]) };
-  });
-  const chart = element('div', '', 'trend');
-  const graph = growthChart(entries, ex, localDate(new Date()));
-  graph.setAttribute('aria-label', ex.name + 'の日別合計。点をタップするか前後のボタンで記録を表示');
-  const dots = [...graph.querySelectorAll('circle.first')];
+  const dates = [...days.keys()].sort().slice(-Number(trendPeriod));
+  const width = Math.max(...dates.map(date => days.get(date).length));
+  const unit = ex.type === 'time' ? '秒' : '回';
+  const chart = element('section', '', 'trend set-trend');
+  const modes = element('div', '', 'record-tools trend-modes');
+  const controls = element('div', '', 'record-tools trend-controls');
   const readout = element('div', '', 'trend-reading');
   readout.setAttribute('aria-live', 'polite');
-  const controls = element('div', '', 'record-tools trend-controls');
-  let selected = entries.length - 1;
   const older = action('‹', () => selectPoint(selected - 1));
   const newer = action('›', () => selectPoint(selected + 1));
   older.setAttribute('aria-label', '前の記録');
   newer.setAttribute('aria-label', '次の記録');
   controls.append(older, readout, newer);
   const change = element('p', '', 'trend-change');
-  change.setAttribute('aria-live', 'polite');
-  const unit = ex.type === 'time' ? '秒' : '回';
-  function selectPoint(index) {
-    if (!entries[index]) return;
-    dots[selected].classList.remove('selected');
-    selected = index;
-    dots[index].classList.add('selected');
-    const entry = entries[index];
-    const sets = days.get(entry.date);
-    const loads = [...new Set(sets.map(set => loadText(ex, set)))];
-    const loadLabel = loads.length > 1 ? '負荷は複数' : loads[0];
-    const title = element('small', entry.date.replaceAll('-', '/') + ' ・ ' + sets.length + 'セット');
-    const amount = element('b', '合計 ');
-    amount.append(element('span', String(entry.value), 'num'), document.createTextNode(' ' + unit));
-    readout.replaceChildren(title, amount);
-    const before = index ? days.get(entries[index - 1].date) : [];
-    const { delta } = compareSets(ex, sets, before);
-    const comparison = !index ? '表示期間の初回' : delta === null ?
-      (sets.length !== before.length ? '前回とセット数が異なります' : '前回と負荷が異なります') :
-      delta === 0 ? '前回と同じ合計' : '前回比 ' + signed(delta) + unit;
-    change.textContent = (loadLabel ? loadLabel + ' ・ ' : '') + comparison;
-    change.classList.toggle('gain', delta > 0);
-    older.disabled = !index;
-    newer.disabled = index === entries.length - 1;
-  }
-  graph.addEventListener('click', event => {
-    const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(graph.getScreenCTM().inverse());
-    const distance = dot => Math.abs(dot.cx.baseVal.value - point.x);
-    selectPoint(dots.reduce((nearest, dot, i) => distance(dot) < distance(dots[nearest]) ? i : nearest, 0));
-  });
-  selectPoint(selected);
-  chart.append(controls, change, graph,
-    action('1セット目の推移・記録の編集 ›', () => go('detail', { id: ex.id, from: 'records' }), 'pill'));
-  view.append(tools, chart);
+  const plot = element('div');
+  chart.append(modes, controls, change, plot);
   const scroll = element('div', '', 'matrix trend-list');
   const table = element('table');
+  scroll.append(table);
+  view.append(tools, chart, scroll, action(ex.name + 'の詳細 ›',
+    () => go('detail', { id: ex.id, from: 'records' }), 'pill trend-detail'));
+
+  let entries, dots, selected, column, currentCell;
+  const cells = new Map();
+  for (let i = 0; i <= width; i++) {
+    modes.append(action(i ? i + 'セット' : '合計', () => draw(i, entries[selected].date)));
+  }
   const head = table.insertRow();
-  const width = Math.max(...entries.map(({date}) => days.get(date).length));
   head.append(element('th', '日付'));
-  for (let i = 0; i < width; i++) head.append(element('th', (i + 1) + 'set'));
+  for (let i = 1; i <= width; i++) head.append(element('th', i + 'set'));
   head.append(element('th', '合計'));
-  for (const { date, value: total } of [...entries].reverse()) {
+  for (const date of [...dates].reverse()) {
     const row = table.insertRow();
     const stamp = element('th', date.slice(5).replace('-', '/'));
     stamp.prepend(element('small', date.slice(0, 4)));
     row.append(stamp);
     const sets = days.get(date);
-    for (let i = 0; i < width; i++) {
+    const targets = [];
+    cells.set(date, targets);
+    for (let i = 1; i <= width + 1; i++) {
+      const col = i > width ? 0 : i;
       const cell = row.insertCell();
-      cell.textContent = sets[i] ? String(value(ex, sets[i])) : '—';
-      if (sets[i] && loadText(ex, sets[i])) cell.append(element('small', loadText(ex, sets[i])));
+      const set = sets[i - 1];
+      if (col && !set) {
+        cell.textContent = '—';
+        continue;
+      }
+      const amount = col ? value(ex, set) : compareSets(ex, sets, []).total;
+      const button = action(String(amount), () => {
+        draw(col, date);
+        view.scrollTop = 0;
+      }, 'pill point-value');
+      const weight = col ? loadText(ex, set) : '';
+      if (weight) button.append(element('small', weight));
+      button.setAttribute('aria-label', date + ' ' + (col ? col + 'セット目' : '合計') + ' ' + weight + ' ' + amount + unit);
+      cell.append(button);
+      targets[col] = button;
     }
-    row.insertCell().textContent = String(total);
   }
-  scroll.append(table);
-  view.append(scroll);
+
+  function draw(col, date) {
+    column = col;
+    [...modes.children].forEach((button, i) => button.setAttribute('aria-pressed', String(i === col)));
+    const active = modes.children[col];
+    modes.scrollLeft = active.offsetLeft - (modes.clientWidth - active.offsetWidth) / 2;
+    entries = [];
+    for (const day of dates) {
+      const all = days.get(day);
+      if (col && !all[col - 1]) continue;
+      const sets = col ? [all[col - 1]] : all;
+      entries.push({ date: day, sets, value: compareSets(ex, sets, []).total,
+        others: [], load: load(state, ex, sets[0]) });
+    }
+    const graph = growthChart(entries, ex, localDate(new Date()));
+    graph.setAttribute('aria-label', ex.name + ' ' + (col ? col + 'セット目' : '日別合計'));
+    dots = [...graph.querySelectorAll('circle.first')];
+    graph.addEventListener('click', event => {
+      const point = new DOMPoint(event.clientX, event.clientY).matrixTransform(graph.getScreenCTM().inverse());
+      const distance = dot => Math.abs(dot.cx.baseVal.value - point.x);
+      selectPoint(dots.reduce((nearest, dot, i) => distance(dot) < distance(dots[nearest]) ? i : nearest, 0));
+    });
+    plot.replaceChildren(graph);
+    const index = entries.findIndex(entry => entry.date === date);
+    selectPoint(index < 0 ? entries.length - 1 : index);
+  }
+
+  function selectPoint(index) {
+    if (!entries[index]) return;
+    dots[selected]?.classList.remove('selected');
+    selected = index;
+    dots[index].classList.add('selected');
+    const entry = entries[index];
+    currentCell?.removeAttribute('aria-current');
+    currentCell = cells.get(entry.date)[column];
+    currentCell.setAttribute('aria-current', 'true');
+    const loads = [...new Set(entry.sets.map(set => loadText(ex, set)))];
+    const weight = loads.length > 1 ? '複数負荷' : loads[0];
+    const title = element('small', entry.date.replaceAll('-', '/'));
+    const amount = element('b');
+    amount.append(element('span', String(entry.value), 'num'), document.createTextNode(' ' + unit));
+    readout.replaceChildren(title, amount);
+    const before = entries[index - 1]?.sets ?? [];
+    const { delta } = compareSets(ex, entry.sets, before);
+    const comparison = !index ? '' : delta !== null ? signed(delta) + unit :
+      entry.sets.length !== before.length ? 'セット数変更' : '負荷変更';
+    change.textContent = [weight, comparison].filter(Boolean).join(' ・ ');
+    change.classList.toggle('gain', delta > 0);
+    older.disabled = !index;
+    newer.disabled = index === entries.length - 1;
+  }
+  draw(trendSet <= width ? trendSet : 0, trendDate);
+  trendSet = 0;
+  trendDate = '';
 }
 
 function renderHistory(dates, exercises) {
@@ -4435,7 +4478,7 @@ function renderHistory(dates, exercises) {
         if (!details.open || details.children.length > 1) return;
         details.append(comparisonTable(ex, list, before,
           ['今回', prev?.date.slice(5).replace('-', '/')]),
-          action('推移 ›', () => openTrend(id), 'trend-link'));
+          action('推移 ›', () => openTrend(id, 0, date), 'trend-link'));
       };
       row.append(details);
     }
