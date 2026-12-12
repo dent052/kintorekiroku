@@ -510,7 +510,7 @@ let swipeStart = null;
 app.addEventListener('touchstart', event => {
   const touch = event.touches[0];
   swipeStart = event.touches.length === 1 &&
-    !event.target.closest('input, textarea, select, .chips, .matrix, .trend-modes')
+    !event.target.closest('input, textarea, select, .chips, .matrix, .trend-modes, .chosen-list, .saved-routines')
     ? { x: touch.clientX, y: touch.clientY, t: Date.now() } : null;
 }, { passive: true });
 app.addEventListener('touchcancel', () => { swipeStart = null; });
@@ -1541,6 +1541,10 @@ function startWorkout(light = lightToday(), initialSets) {
     return;
   }
   const session = state.sessions.find(item => item.date === date);
+  if (currentMode === 'exercises') {
+    const options = challengeOptions(ids, date);
+    focusPick = options.find(item => item.index === 1) ?? options[0];
+  }
   endRest(false);
   training = { date, light, index: 0, entries: [],
     focus: !light && !session && focusPick && ids.includes(focusPick.id) ? focusPick : null,
@@ -3613,28 +3617,118 @@ function renderExercises() {
   const head = element('div', '', 'rhead');
   head.append(element('h1', '種目', 'h1'), action('一覧から追加', () => showLibrary(false), 'pill'));
   view.append(head);
+  const today = localDate(new Date());
+  const active = training?.date === today;
+  const added = new Set(active ? training.entries.map(item => item.id) : []);
+  const chosen = new Set();
+  const toggles = new Map();
+  const start = action('', () => {
+    const ids = [...chosen];
+    if (!ids.length) return;
+    if (active) {
+      training.index = training.entries.length;
+      training.entries.push(...ids.map(id => trainingEntry(id)));
+      go('train');
+    } else {
+      if (!saveMenu({ kind: 'custom', exerciseIds: ids })) return;
+      startWorkout();
+    }
+  }, 'go sm');
+  const create = action('＋ 新しい種目', () => editExercise(), 'go sm');
+  const chosenList = element('div', '', 'chosen-list');
+  function update() {
+    const ids = [...chosen];
+    for (const [id, toggle] of toggles) {
+      const index = ids.indexOf(id);
+      toggle.setAttribute('aria-pressed', String(index >= 0));
+      toggle.textContent = added.has(id) ? '✓' : index < 0 ? '+' : String(index + 1);
+    }
+    dock.replaceChildren();
+    if (!ids.length) {
+      dock.append(create);
+      return;
+    }
+    chosenList.replaceChildren();
+    for (const id of ids) {
+      const ex = state.exercises.find(item => item.id === id);
+      const chip = action(ex.name + ' ×', () => { chosen.delete(id); update(); }, 'pill');
+      chip.setAttribute('aria-label', ex.name + 'を選択から外す');
+      chosenList.append(chip);
+    }
+    start.textContent = ids.length + (active ? '種目を追加' : '種目で始める');
+    dock.append(chosenList, start);
+    chosenList.scrollLeft = chosenList.scrollWidth;
+  }
+  const templates = element('div', '', 'saved-routines');
+  for (const template of state.templates) {
+    const ids = menuExercises(state, { kind: 'template', templateId: template.id }, today);
+    const card = element('div', '', 'saved-routine');
+    const edit = action('', () => editTemplate(template), 'ex');
+    edit.append(element('b', template.name), element('small',
+      ids.map(id => state.exercises.find(ex => ex.id === id).name).join(' ・ ')));
+    card.append(edit);
+    if (!active && ids.length) {
+      const play = action('▶', () => {
+        if (saveMenu({ kind: 'template', templateId: template.id })) startWorkout();
+      }, 'pill');
+      play.setAttribute('aria-label', template.name + 'で始める');
+      card.append(play);
+    }
+    templates.append(card);
+  }
+  if (templates.children.length) view.append(templates);
+  const groups = [];
+  const exercises = state.exercises.filter(ex => !ex.archived);
+  if (exercises.length >= 6) {
+    const box = element('div', '', 'record-tools exercise-search');
+    const query = element('input');
+    query.type = 'search';
+    query.placeholder = '種目・部位で検索';
+    query.setAttribute('aria-label', query.placeholder);
+    const empty = element('p', '該当する種目がありません', 'record-tip');
+    empty.hidden = true;
+    query.oninput = () => {
+      const key = searchKey(query.value);
+      for (const group of groups) {
+        for (const row of group.querySelectorAll('.build-row')) {
+          row.hidden = !row.dataset.key.includes(key);
+        }
+        group.hidden = !group.querySelector('.build-row:not([hidden])');
+      }
+      empty.hidden = groups.some(group => !group.hidden);
+    };
+    box.append(query);
+    view.append(box, empty);
+  }
   for (const part of parts) {
-    const items = state.exercises.filter(ex => ex.part === part && !ex.archived);
+    const items = exercises.filter(ex => ex.part === part);
     if (!items.length) continue;
-    view.append(element('h2', part, 'group'));
+    const group = element('section', '', 'build-group');
+    group.append(element('h2', part, 'group'));
     for (const ex of items) {
+      const row = element('div', '', 'build-row');
+      const type = exerciseTypes.find(([type]) => type === ex.type)[1];
+      row.dataset.key = searchKey(ex.name + part + type);
       const button = action('', () => editExercise(ex), 'ex');
       button.dataset.exerciseId = ex.id;
       const name = element('span', ex.name);
-      name.append(element('small', exerciseTypes.find(([type]) => type === ex.type)[1]));
-      button.append(name, element('span', '›', 'chev'));
-      view.append(button);
+      name.append(element('small', type));
+      button.append(partBadge(part), name);
+      const toggle = action('', () => {
+        if (chosen.has(ex.id)) chosen.delete(ex.id);
+        else chosen.add(ex.id);
+        update();
+      }, 'pill pick-move');
+      toggle.setAttribute('aria-label', ex.name + (added.has(ex.id) ? 'は追加済み' : 'を選択'));
+      toggle.disabled = added.has(ex.id);
+      toggles.set(ex.id, toggle);
+      row.append(button, toggle);
+      group.append(row);
     }
+    groups.push(group);
+    view.append(group);
   }
-  view.append(element('h2', 'テンプレート', 'group'));
-  for (const template of state.templates) {
-    const button = action('', () => editTemplate(template), 'ex');
-    const name = element('span', template.name);
-    name.append(element('small', template.exerciseIds.length + '種目'));
-    button.append(name, element('span', '›', 'chev'));
-    view.append(button);
-  }
-  view.append(action('＋ テンプレート', () => editTemplate(), 'pill'));
+  view.append(action('＋ テンプレート', () => editTemplate(), 'pill new-template'));
   const deleted = state.exercises.filter(ex => ex.archived);
   if (deleted.length) {
     view.append(element('h2', '削除した種目', 'group'));
@@ -3649,7 +3743,7 @@ function renderExercises() {
       view.append(row);
     }
   }
-  dock.append(action('＋ 新しい種目', () => editExercise(), 'go sm'));
+  update();
 }
 
 function settingsSection(title) {

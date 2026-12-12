@@ -905,7 +905,7 @@ test('exercise rows open editors; saving and cancelling return to exercises', as
   const { page, errors, close } = await open({ data });
   await tab(page, '種目').click();
   assert.equal(await page.textContent('.h1'), '種目');
-  assert.deepEqual(await page.locator('.group').allTextContents(), ['胸', '背中', '体幹', 'テンプレート']);
+  assert.deepEqual(await page.locator('.group').allTextContents(), ['胸', '背中', '体幹']);
   assert.equal(await page.locator('.ex[data-exercise-id=e1] small').textContent(), '自重');
   await page.locator('.ex[data-exercise-id=e1]').click();
   assert.equal(await page.getByLabel('名前', { exact: true }).inputValue(), '腕立て伏せ');

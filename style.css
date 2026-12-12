@@ -1098,3 +1098,25 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .victories .challenge-score{flex-wrap:wrap}
 @media(max-width:355px){.victories{padding-inline:12px}.victories .challenge-top{gap:4px}.victories .challenge-top .pill:not(.replay){width:36px;height:36px}}
 .card-actions a[aria-disabled=true]{opacity:.5;pointer-events:none}
+.saved-routines,.chosen-list{display:flex;gap:10px;flex:none;overflow-x:auto;scroll-snap-type:x proximity;scrollbar-width:none}
+.saved-routines{margin-top:14px}
+.saved-routine{display:flex;align-items:center;gap:12px;min-width:0;flex:1 0 84%;scroll-snap-align:start;background:linear-gradient(110deg,#14213d,#2b426f);border-radius:20px;padding:14px;color:white}
+.saved-routine .ex{display:grid;gap:5px;min-width:0;flex:1;border:0;padding:0;color:white}
+.saved-routine b,.saved-routine small{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.saved-routine b{font-size:19px}
+.saved-routine small{color:#d0dcf8;margin:0}
+.saved-routine .pill{flex:none;justify-content:center;width:46px;height:46px;background:#ff9569;color:#15213e;border:0;border-radius:50%}
+.exercise-search input{background:white;border:1px solid var(--hair);border-radius:14px;color:var(--ai);font-size:16px}
+.build-group{flex:none;margin-top:16px}
+.build-group .group{font-size:14px;margin:0 0 4px}
+.build-row{display:flex;gap:10px;align-items:center;background:white;border:1px solid var(--hair);padding:0 10px;border-radius:14px;margin-top:5px}
+.build-row[hidden],.build-group[hidden]{display:none}
+.build-row .ex{min-width:0;flex:1;min-height:62px;justify-content:flex-start;gap:10px;border:0;overflow-wrap:anywhere}
+.build-row .ex .pi{flex:none}
+.build-row .ex small{display:block;margin:0}
+.pick-move{justify-content:center;width:44px;height:44px;padding:0;border-color:var(--hair);font:700 24px var(--num);border-radius:50%}
+.pick-move[aria-pressed=true]{background:var(--ai);color:white}
+.build-row:has([aria-pressed=true]){border-color:var(--ai)}
+.chosen-list{margin-bottom:10px;gap:6px}
+.chosen-list .pill{color:white;border-color:#7b8aa8;font-size:13px;min-height:40px;flex:none}
+.new-template{flex:none;justify-content:center;margin-top:18px}
