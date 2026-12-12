@@ -552,7 +552,18 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .starter-list{margin-top:12px;background:white;border-radius:16px;border:1px solid var(--hair);padding:0 12px}
 .starter-list>div{display:flex;align-items:center;gap:10px;min-height:60px}
 .starter-list>div+div{border-top:1px solid var(--hair)}
-.starter-list small{margin-left:auto;flex:none;font-size:12px;color:var(--mute)}
+.starter-list .pill{border:none;padding:0;min-height:56px;gap:10px}
+.starter-toggle{flex:1;min-width:0;white-space:normal;text-align:left}
+.starter-toggle b{font-size:15px;overflow-wrap:anywhere}
+.starter-toggle .pi{flex:none}
+.starter-toggle i{display:grid;place-items:center;width:22px;height:22px;border-radius:7px;flex:none;border:1.5px solid #94a3be}
+.starter-toggle[aria-pressed=true] i{background:var(--ai);border:none}
+.starter-toggle[aria-pressed=true] i::after{content:'';height:6px;width:11px;border:solid white;border-width:0 0 2px 2px;transform:translateY(-1px) rotate(-45deg)}
+.starter-toggle[aria-pressed=false] b{color:var(--mute);font-weight:500}
+.starter-toggle[aria-pressed=false] .pi{opacity:.45}
+.starter-list .swap{width:44px;justify-content:center}
+.swap svg{width:22px;height:22px;stroke:var(--mute);stroke-width:2;stroke-linecap:round;stroke-linejoin:round;fill:none}
+.library.replacing .row::after{content:'›';border:0;color:#d0dcf8;font-size:22px}
 .welcome-alt{margin:0 0 10px}
 .welcome-alt .pill{border:1px solid #697b99;background:none;color:white}
 dialog.library{overflow:hidden;display:flex;flex-direction:column;max-height:90dvh}

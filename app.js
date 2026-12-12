@@ -741,6 +741,10 @@ function menuName() {
 }
 
 let starterIndex = 0;
+let starterCount = 1;
+const starterDrafts = starters.map(preset => preset.names.map(name => ({
+  exercise: library.find(item => item.name === name), selected: true
+})));
 
 function addExercises(items, plan, details = {}) {
   const added = [];
@@ -766,8 +770,8 @@ function addExercises(items, plan, details = {}) {
   return ids;
 }
 
-function showLibrary(plan, { count, onAdded } = {}) {
-  const { sheet, content } = homeSheet(plan ? '今日の種目を選ぶ' : '種目をまとめて追加');
+function showLibrary(plan, { count, onAdded, replace } = {}) {
+  const { sheet, content } = homeSheet(replace ? '種目を入れ替える' : plan ? '今日の種目を選ぶ' : '種目をまとめて追加');
   sheet.classList.add('library');
   const query = element('input');
   query.type = 'search';
@@ -776,7 +780,8 @@ function showLibrary(plan, { count, onAdded } = {}) {
   const list = element('div', '', 'library-list');
   const chosen = new Set();
   const filters = element('div', '', 'chips2');
-  let filter = 'すべて';
+  let filter = replace?.exercise.part ?? 'すべて';
+  if (replace) sheet.classList.add('replacing');
   const typeName = item => exerciseTypes.find(([type]) => type === item.type)[1];
   const choices = library.filter(item => item.type !== 'band' || state.bands.length);
   const commit = action('', () => {
@@ -801,8 +806,15 @@ function showLibrary(plan, { count, onAdded } = {}) {
     for (const item of choices) {
       if (filter !== 'すべて' && item.part !== filter) continue;
       if (!searchKey(item.name + item.part + typeName(item)).includes(key)) continue;
+      if (replace && starterDrafts[starterIndex].some(row => row.exercise === item)) continue;
       const exists = state.exercises.some(ex => !ex.archived && sameExercise(ex, item));
       const button = action('', () => {
+        if (replace) {
+          replace.exercise = item;
+          replace.selected = true;
+          sheet.close();
+          return;
+        }
         if (chosen.has(item)) chosen.delete(item);
         else chosen.add(item);
         button.setAttribute('aria-pressed', String(chosen.has(item)));
@@ -814,7 +826,7 @@ function showLibrary(plan, { count, onAdded } = {}) {
       button.setAttribute('aria-pressed', String(chosen.has(item)));
       list.append(button);
     }
-    if (!list.children.length) list.append(element('p', '該当する種目がありません。部位や検索語を変えてください。', 'dim'));
+    if (!list.children.length) list.append(element('p', '該当する種目がありません', 'dim'));
     list.scrollTop = 0;
   }
   for (const name of ['すべて', ...parts]) {
@@ -826,9 +838,13 @@ function showLibrary(plan, { count, onAdded } = {}) {
     button.setAttribute('aria-pressed', String(filter === name));
     filters.append(button);
   }
-  query.oninput = drawList;
+  query.oninput = () => {
+    if (replace && query.value) filters.firstChild.click();
+    else drawList();
+  };
   content.append(query, filters, list);
-  sheet.querySelector('.dialog-actions').append(commit);
+  if (!replace) sheet.querySelector('.dialog-actions').append(commit);
+  else filters.querySelector('[aria-pressed=true]')?.scrollIntoView({ block: 'nearest', inline: 'center' });
   drawList();
   buttonText();
 }
@@ -855,48 +871,63 @@ function welcome() {
   more.setAttribute('aria-label', 'その他');
   brand.append(more);
   const hero = element('div', '', 'welcome-art');
-  const total = element('strong', '1', 'num');
+  const total = element('strong', String(starterCount), 'num');
   const title = element('h1');
   title.append(element('strong', '3', 'num'), element('span', '種目'), element('i', '×'), total, element('span', 'セット'));
   hero.append(title);
   const tabs = element('div', '', 'starter-choices');
   const preview = element('div', '', 'starter-list');
   const count = element('div', '', 'starter-count');
-  let setCount = 1;
   count.setAttribute('aria-label', '各種目のセット数');
   for (const size of [1, 2, 3]) {
     const select = action(String(size), () => {
-      setCount = size;
+      starterCount = size;
       total.textContent = String(size);
       for (const button of count.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', String(button === select));
       }
     }, 'pill');
     select.setAttribute('aria-label', '各' + size + 'セット');
-    select.setAttribute('aria-pressed', String(size === 1));
+    select.setAttribute('aria-pressed', String(size === starterCount));
     count.append(select);
   }
+  const selected = () => starterDrafts[starterIndex].filter(row => row.selected).map(row => row.exercise);
   const begin = action('', () => {
-    const items = starters[starterIndex].names.map(name => library.find(ex => ex.name === name));
-    if (addExercises(items, true)) startWorkout(false, setCount);
+    const items = selected();
+    if (items.length && addExercises(items, true)) startWorkout(false, starterCount);
   }, 'go');
+  function update() {
+    const n = selected().length;
+    title.firstChild.textContent = String(n);
+    begin.disabled = !n;
+    begin.textContent = n ? n + '種目で始める' : '始める';
+  }
   function change(index) {
     starterIndex = index;
-    const preset = starters[index];
     for (const [i, tab] of [...tabs.children].entries()) tab.setAttribute('aria-pressed', String(i === index));
     preview.replaceChildren();
-    for (const name of preset.names) {
-      const ex = library.find(item => item.name === name);
+    for (const item of starterDrafts[index]) {
+      const ex = item.exercise;
       const row = element('div');
-      row.append(partBadge(ex.part), element('b', name), element('small', ex.part));
+      const toggle = action('', () => {
+        item.selected = !item.selected;
+        toggle.setAttribute('aria-pressed', String(item.selected));
+        update();
+      }, 'pill starter-toggle');
+      toggle.setAttribute('aria-pressed', String(item.selected));
+      toggle.append(element('i'), partBadge(ex.part), element('b', ex.name));
+      const swap = action('', () => showLibrary(true, { replace: item }), 'pill swap');
+      swap.setAttribute('aria-label', ex.name + 'を入れ替える');
+      swap.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h17l-4-4 M21 16H4l4 4"/></svg>';
+      row.append(toggle, swap);
       preview.append(row);
     }
-    begin.textContent = preset.names.length + '種目で始める';
+    update();
   }
   starters.forEach((_, index) => tabs.append(action(['自宅', 'ジム', '体幹'][index], () => change(index), 'pill')));
   change(starterIndex);
   const alternatives = element('div', '', 'welcome-alt');
-  alternatives.append(action('一覧から選ぶ', () => showLibrary(true, { count: setCount }), 'pill'),
+  alternatives.append(action('一覧から選ぶ', () => showLibrary(true, { count: starterCount }), 'pill'),
     action('＋ 新しい種目', () => go('exercise-editor', { addToMenu: true }), 'pill'));
   hero.append(count);
   const choices = element('div', '', 'plan-heading');
