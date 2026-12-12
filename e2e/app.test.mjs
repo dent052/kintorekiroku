@@ -845,6 +845,7 @@ test('counter long press repeats after 400ms and stops on release, exit and canc
   const initial = Number(await number.textContent());
   const box = await plus.boundingBox();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await page.mouse.down();
   assert.equal(await number.textContent(), String(initial + 1));
   await page.clock.runFor(399);
@@ -3196,5 +3197,47 @@ test('library keeps existing exercises and adds only new selections', async () =
   const saved = await stored(page);
   assert.equal(saved.exercises.filter(ex => ex.name === '腕立て伏せ').length, 1);
   assert.equal(saved.exercises.at(-1).name, 'スクワット');
+  await close();
+});
+
+test('timed sets allow a countdown, pause, resume, discard and entry before saving', async () => {
+  const data = fixture();
+  const { page, errors, close } = await open({data, extra:{
+    'kintore:menu': {kind:'custom', exerciseIds:['e3']}
+  }});
+  await page.setViewportSize({width:320,height:640});
+  await page.clock.install();
+  await press(page, '始める').click();
+  const initial = await page.locator('.counter .num').textContent();
+  await press(page, '時間を計る').click();
+  assert.equal(await sheet(page).locator('.watch-status').textContent(), '開始まで');
+  await page.clock.runFor(5500);
+  await closeSheet(page);
+  assert.equal(await page.locator('.counter .num').textContent(), initial);
+  await press(page, '時間を計る').click();
+  await page.clock.runFor(7200);
+  await sheet(page).getByText('一時停止', {exact:true}).click();
+  await page.clock.runFor(5000);
+  assert.equal(await sheet(page).locator('.watch-face .num').textContent(), '0:04');
+  await sheet(page).getByText('再開', {exact:true}).click();
+  await page.clock.runFor(3000);
+  await sheet(page).getByText('7秒を入力').click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.equal(await page.locator('.counter .num').textContent(), '7');
+  assert.equal((await stored(page)).sessions.length, data.sessions.length);
+  await complete(page);
+  assert.equal((await stored(page)).sessions.at(-1).sets[0].sec, 7);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('training memo shows the previous workout without copying it into the new session', async () => {
+  const data = fixture();
+  data.sessions.at(-1).note = '前回のメモ';
+  const { page, close } = await open({data});
+  await press(page, '始める').click();
+  await press(page, 'メモ').click();
+  assert.equal(await sheet(page).locator('.last-note p').textContent(), '前回のメモ');
+  assert.equal(await sheet(page).getByLabel('メモ', {exact:true}).inputValue(), '');
   await close();
 });

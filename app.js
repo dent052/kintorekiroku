@@ -1218,6 +1218,7 @@ function trainingTop(resting) {
   const top = element('div', '', 'tr-top');
   const progress = action('', trainingExercises, 'prog');
   const dots = element('div', '', 'dots');
+  if (training.entries.length > 5) dots.classList.add('many');
   training.entries.forEach((entry, index) => {
     const count = trainingSession()?.sets.filter(set => set.exerciseId === entry.id).length ?? 0;
     dots.append(element('i', '', index === training.index ? 'on' :
@@ -1281,6 +1282,13 @@ function renderTrainPaper() {
       ? { num: value(ex, done[0]), title: '突破', kind: 'clear',
         small: 'ライン ' + target.value + unit }
       : { num: value(ex, done[0]), title: 'あと' + result.diff, small: 'ライン ' + target.value + unit };
+  }
+  if (target.kind === 'base' && !rest?.verdict) {
+    card = done.length
+      ? { title: done.length >= entry.goal ? '記録しました' : (done.length + 1) + 'セット目',
+        small: 'ここまで ' + done.reduce((n, item) => n + value(ex, item), 0) + (unit || '回') }
+      : { title: '初回の記録', kind: 'goal', small: '実際にできた' +
+        (unit ? '秒数' : '回数') + 'を入力。次回の目標になります。' };
   }
   const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
     (justCompleted && card.kind?.startsWith('verdict') ? ' in' : ''));
@@ -1414,7 +1422,12 @@ function renderTrain() {
   const nav = element('div', '', 'nav');
   const previous = action('◀ 前', () => moveExercise(-1));
   previous.disabled = training.index === 0;
-  nav.append(homeButton(), previous, action('メモ', trainingMore));
+  const memo = action('メモ', trainingMore);
+  if (recent(state, ex.id, training.date, 1)[0]?.note?.trim()) {
+    memo.classList.add('has-memo');
+    memo.title = '前回のメモあり';
+  }
+  nav.append(homeButton(), previous, memo);
   if (!finished && training.index < training.entries.length - 1) {
     nav.append(action('次 ▶', () => moveExercise(1)));
   }
@@ -1454,6 +1467,82 @@ function setLoadControls(ex, set, parent, refresh) {
     }
     parent.append(chips);
   }
+}
+
+// Start with a short preparation window. Derive elapsed time from the clock
+// so a throttled interval or a background tab cannot lose seconds.
+function measureSet(ex, set) {
+  dismissVerdict();
+  if (rest) endRest(false);
+  const { sheet, content } = homeSheet(ex.name + 'を計測');
+  sheet.classList.add('stopwatch');
+  const status = element('p', '', 'watch-status');
+  status.setAttribute('role', 'status');
+  const face = element('div', '', 'watch-face');
+  const readout = element('span', '', 'num');
+  readout.setAttribute('role', 'timer');
+  const target = Math.min(600, Math.max(1, set.sec || 30));
+  const caption = element('small', '目安 ' + target + '秒');
+  face.append(readout, caption);
+  let from = Date.now() + 3000;
+  let accumulated = 0;
+  let running = true;
+  let reached = false;
+  let interval;
+  const limit = 600000;
+  const elapsed = () => Math.min(limit, accumulated + (running ? Math.max(0, Date.now() - from) : 0));
+  const pause = action('一時停止', () => {
+    if (running) accumulated = elapsed();
+    else from = Date.now();
+    running = !running;
+    tick();
+  }, 'pill');
+  const reset = action('やり直す', () => {
+    from = Date.now() + 3000;
+    accumulated = 0;
+    running = true;
+    reached = false;
+    tick();
+  }, 'pill');
+  const apply = action('秒数を入力', () => {
+    const seconds = Math.floor(elapsed() / 1000);
+    if (!seconds || !sheet.open) return;
+    set.sec = seconds;
+    clearInterval(interval);
+    saveTraining();
+    sheet.close();
+  }, 'go');
+  const controls = element('div', '', 'watch-controls');
+  controls.append(reset, pause);
+  content.append(status, face, controls, apply,
+    element('p', '入力後に「セット目を完了」で記録します。', 'watch-tip'));
+  function tick() {
+    const ms = elapsed();
+    const seconds = Math.floor(ms / 1000);
+    const remaining = Math.ceil((from - Date.now()) / 1000);
+    if (ms >= limit) {
+      accumulated = limit;
+      running = false;
+    }
+    if (seconds >= target && !reached) {
+      reached = true;
+      navigator.vibrate?.([100, 80, 100]);
+    }
+    const message = remaining > 0 ? '開始まで' : seconds === 600 ? '計測上限の10分です' :
+      !running ? '一時停止中' : reached ? '目安を達成 ・ 計測中' : '計測中';
+    if (status.textContent !== message) status.textContent = message;
+    readout.textContent = remaining > 0 ? String(remaining) :
+      Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
+    face.style.setProperty('--sweep', Math.min(360, 360 * ms / (target * 1000)) + 'deg');
+    face.classList.toggle('reached', reached);
+    pause.disabled = remaining > 0 || seconds >= 600;
+    pause.textContent = running ? '一時停止' : '再開';
+    apply.disabled = seconds < 1;
+    apply.textContent = seconds ? seconds + '秒を入力' : '秒数を入力';
+  }
+  tick();
+  interval = setInterval(tick, 100);
+  sheet.addEventListener('close', () => clearInterval(interval), { once: true });
 }
 
 function counter(ex, set, parent = dock) {
@@ -1526,7 +1615,12 @@ function counter(ex, set, parent = dock) {
     return control;
   }
   row.append(button(-1), big, button(1));
-  parent.append(row, element('p', '数字を押すと直接入力', 'hint2'));
+  const hint = element('p', '数字を押すと直接入力', 'hint2');
+  if (time && parent === dock) {
+    hint.classList.add('with-stopwatch');
+    hint.append(action('時間を計る', () => measureSet(ex, set), 'measure'));
+  }
+  parent.append(row, hint);
   draw();
 }
 
@@ -1720,6 +1814,13 @@ function endRest(vibrate) {
 function trainingMore() {
   dismissVerdict();
   const { sheet, content } = homeSheet('メモ');
+  const [previous] = recent(state, currentEntry().id, training.date, 1);
+  if (previous?.note?.trim()) {
+    const reminder = element('div', '', 'last-note');
+    reminder.append(element('b', previous.date.slice(5).replace('-', '/') + ' のトレーニングメモ'),
+      element('p', previous.note));
+    content.append(reminder);
+  }
   const label = element('label', '', 'stack');
   const note = element('textarea');
   note.value = training.note;
