@@ -3350,3 +3350,23 @@ test('offline coach celebrates a later set gain and keeps reflections out of the
   assert.deepEqual(errors, []);
   await close();
 });
+
+test('completed sets retain their total breakthrough after the rest verdict expires', async () => {
+  const { page, errors, close } = await open({ data: fixture() });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await press(page, '始める').click();
+  for (let i = 0; i < 3; i++) {
+    if (i === 1) await press(page, '腕立て伏せ 1回増やす').click();
+    await complete(page);
+    await press(page, '休憩を終える').click();
+  }
+  assert.match(await page.locator('.slot.recap').textContent(), /49合計突破前回より ＋1回/);
+  await press(page, '＋ もう1セット').click();
+  assert.equal(await page.locator('.slot.recap').count(), 0);
+  await complete(page);
+  await press(page, '休憩を終える').click();
+  assert.match(await page.locator('.slot.recap').textContent(), /合計回数2セット目 ＋1回/);
+  await principles(page);
+  assert.deepEqual(errors, []);
+  await close();
+});

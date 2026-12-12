@@ -1324,6 +1324,18 @@ function renderTrainPaper() {
   if (rest?.verdict && Date.now() < rest.verdictUntil) {
     card = { num: rest.verdict.value, title: rest.verdict.title, small: rest.verdict.small,
       kind: 'verdict' + (rest.verdict.pr ? ' pr' : rest.verdict.clear ? ' clear' : '') };
+  } else if (done.length > 1 && done.length >= entry.goal) {
+    const { total, delta, changes } = compareSets(ex, done, previousSets);
+    const suffix = unit || '回';
+    const bestLater = changes.findLastIndex((gain, index) => index > 0 && gain > 0);
+    const totalBreak = delta > 0;
+    const clear = totalBreak || bestLater >= 0 || result.kind === 'clear';
+    const detail = totalBreak ? '前回より ' + signed(delta) + suffix :
+      bestLater >= 0 ? (bestLater + 1) + 'セット目 ' + signed(changes[bestLater]) + suffix :
+      result.kind === 'clear' ? '1セット目でライン突破' :
+      delta === 0 ? '前回と同じ合計' : done.length + 'セット完了';
+    card = { num: total, kind: clear ? 'clear recap' : 'recap',
+      title: totalBreak ? '合計突破' : '合計' + suffix + '数', small: detail };
   } else if (upcoming && upcoming.changes.at(-1) !== null) {
     const last = value(ex, previousSets[done.length]);
     const suffix = unit || '回';
@@ -1347,7 +1359,7 @@ function renderTrainPaper() {
         small: 'ライン ' + target.value + unit }
       : { num: value(ex, done[0]), title: 'あと' + result.diff, small: 'ライン ' + target.value + unit };
   }
-  if (target.kind === 'base' && !rest?.verdict) {
+  if (target.kind === 'base' && !rest?.verdict && (done.length < 2 || done.length < entry.goal)) {
     card = done.length
       ? { title: done.length >= entry.goal ? '記録しました' : (done.length + 1) + 'セット目',
         small: 'ここまで ' + done.reduce((n, item) => n + value(ex, item), 0) + (unit || '回') }
