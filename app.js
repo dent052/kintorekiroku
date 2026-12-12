@@ -2232,34 +2232,54 @@ function weekStrip(today) {
   return week;
 }
 
-function showWorkoutCard(stats) {
+function showWorkoutCard(stats, highlight) {
   const { sheet, content } = homeSheet('記録カード');
   sheet.classList.add('workout-card');
-  const canvas = workoutCard(stats);
-  const actions = element('div', '', 'card-actions');
-  content.append(canvas, actions);
-  canvas.toBlob(blob => {
-    if (!sheet.open) return;
-    if (!blob) {
-      actions.append(element('p', '画像を作れませんでした。もう一度お試しください'));
-      return;
+  let url;
+  const preview = element('div', '', 'stack');
+  if (highlight) {
+    const modes = element('div', '', 'card-modes');
+    for (const name of ['全体の記録', '勝負セット']) {
+      const button = action(name, () => {
+        for (const item of modes.children) item.setAttribute('aria-pressed', String(item === button));
+        draw(name === '勝負セット');
+      }, 'pill');
+      button.setAttribute('aria-pressed', String(name === '全体の記録'));
+      modes.append(button);
     }
-    const name = 'workout-' + stats.date + '.png';
-    const download = element('a', '画像を保存');
-    download.download = name;
-    download.href = URL.createObjectURL(blob);
-    sheet.addEventListener('close', () => URL.revokeObjectURL(download.href), { once: true });
-    actions.append(download);
-    if (!navigator.share || !navigator.canShare) return;
-    const files = [new File([blob], name, { type: 'image/png' })];
-    if (navigator.canShare({ files })) actions.append(action('共有する', async () => {
-      try {
-        await navigator.share({ files });
-      } catch (error) {
-        if (error.name !== 'AbortError') toast('共有できませんでした。画像を保存してお使いください');
+    content.append(modes);
+  }
+  content.append(preview);
+  sheet.addEventListener('close', () => { if (url) URL.revokeObjectURL(url); }, { once: true });
+  function draw(selected) {
+    if (url) URL.revokeObjectURL(url);
+    const canvas = workoutCard({ ...stats, highlight: selected ? highlight : null });
+    const actions = element('div', '', 'card-actions');
+    preview.replaceChildren(canvas, actions);
+    canvas.toBlob(blob => {
+      if (!sheet.open || !canvas.isConnected) return;
+      if (!blob) {
+        actions.append(element('p', '画像を作れませんでした。もう一度お試しください'));
+        return;
       }
-    }));
-  }, 'image/png');
+      const name = 'workout-' + stats.date + '.png';
+      const download = element('a', '画像を保存');
+      download.download = name;
+      url = URL.createObjectURL(blob);
+      download.href = url;
+      actions.append(download);
+      if (!navigator.share || !navigator.canShare) return;
+      const files = [new File([blob], name, { type: 'image/png' })];
+      if (navigator.canShare({ files })) actions.append(action('共有する', async () => {
+        try {
+          await navigator.share({ files });
+        } catch (error) {
+          if (error.name !== 'AbortError') toast('共有できませんでした。画像を保存してお使いください');
+        }
+      }));
+    }, 'image/png');
+  }
+  draw(false);
 }
 
 function renderSummary() {
@@ -2280,11 +2300,17 @@ function renderSummary() {
   view.append(podium);
   const parts = {};
   let breaks = 0;
+  const highlight = played?.won && {
+    title: state.exercises.find(ex => ex.id === focus.id).name + ' ・ ' + (focus.index + 1) + 'セット目',
+    score: (focus.personal ? played.actual : '+' + (played.actual - focus.old)) + played.unit,
+    result: focus.personal ? '初めての目標を達成' :
+      '前回 ' + focus.old + played.unit + ' → 今回 ' + played.actual + played.unit
+  };
   if (ids.length) podium.append(action('記録カード', () => showWorkoutCard({
     date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
     exercises: ids.length, sets: session.sets.length,
     bests: new Set(bests).size, breaks
-  }), 'pill card-open'));
+  }, highlight), 'pill card-open'));
   const next = new Date(day);
   next.setDate(next.getDate() + 1);
   for (const id of ids) {
