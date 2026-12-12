@@ -650,7 +650,17 @@ dialog.library:not([open]){display:none}
 .hint2.with-stopwatch{display:flex;align-items:center;justify-content:center;gap:12px}
 .measure{display:flex;align-items:center;gap:8px;min-height:42px;background:var(--ai2);color:white;border-radius:21px;padding:0 13px;font-size:14px}
 .measure::before{content:'';width:13px;height:13px;border:1.7px solid white;border-radius:50%;box-shadow:0 -6px 0 -5px white;background:conic-gradient(white 25%,transparent 25%)}
-dialog.stopwatch{text-align:center}
+dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius:0;background:#101c36;padding-top:5dvh}
+.stopwatch .stack{justify-content:space-evenly;min-height:calc(90dvh - 132px)}
+.stopwatch .watch-face{width:min(82vw,45dvh,420px)}
+.stopwatch .watch-face::before{background:#101c36}
+.stopwatch .watch-face .num{font-size:min(28vw,15dvh,146px);margin:5px 0}
+.stopwatch .watch-face.reached small{color:#7ff0cb}
+.stopwatch .watch-face small{font-size:16px;font-weight:700}
+.stopwatch .watch-controls .pill{padding:0 4px}
+.stopwatch .watch-controls .pill:nth-child(2){background:#344b75;border:none}
+.stopwatch h2{font-size:clamp(22px,6vw,32px);overflow-wrap:anywhere}
+.stopwatch .dialog-actions{margin-top:8px}
 .stopwatch .stack{align-items:center}
 .watch-status{font-weight:700;color:#ffd4b9}
 .watch-face{position:relative;isolation:isolate;display:flex;flex-direction:column;align-items:center;justify-content:center;width:min(60vw,32dvh,245px);aspect-ratio:1;border-radius:50%;background:conic-gradient(#ff724e var(--sweep),#384c72 0)}

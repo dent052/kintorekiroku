@@ -1,4 +1,4 @@
-const CACHE_NAME = 'kintore-v19';
+const CACHE_NAME = 'kintore-v20';
 const APP_FILES = [
   './',
   './index.html',

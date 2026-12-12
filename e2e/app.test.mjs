@@ -3217,7 +3217,7 @@ test('timed sets allow a countdown, pause, resume, discard and entry before savi
   assert.equal(await sheet(page).locator('.watch-face .num').textContent(), '0:04');
   await sheet(page).getByText('再開', {exact:true}).click();
   await page.clock.runFor(3000);
-  await sheet(page).getByText('7秒を入力').click();
+  await sheet(page).getByText('調整', {exact:true}).click();
   await page.waitForFunction(() => !window.history.state?.sheet);
   assert.equal(await page.locator('.counter .num').textContent(), '7');
   assert.equal((await stored(page)).sessions.length, data.sessions.length);

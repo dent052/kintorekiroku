@@ -1935,18 +1935,23 @@ function setLoadControls(ex, set, parent, refresh) {
 function measureSet(ex, set) {
   dismissVerdict();
   if (rest) endRest(false);
-  const { sheet, content } = homeSheet(ex.name + 'を計測');
+  const { sheet, content } = homeSheet(ex.name);
   sheet.classList.add('stopwatch');
   const status = element('p', '', 'watch-status');
   status.setAttribute('role', 'status');
   const face = element('div', '', 'watch-face');
   const readout = element('span', '', 'num');
   readout.setAttribute('role', 'timer');
+  const index = currentEntry().cursor;
+  const previous = previousSetsFor(ex, training.date)[index];
+  const planned = index === 0 ? line(state, ex.id, training.date).value : previous && previous.sec + 1;
   const focus = training.focus;
-  const target = focus?.id === ex.id && currentEntry().cursor === focus.index
-    ? focus.goal : Math.min(600, Math.max(1, set.sec || 30));
-  const caption = element('small', '目安 ' + target + '秒');
-  face.append(readout, caption);
+  const goal = focus?.id === ex.id && focus.index === index ? focus.goal :
+    previous?.sec === set.sec ? planned : set.sec;
+  const target = Math.min(600, Math.max(1, goal || set.sec || 30));
+  const caption = element('small', '目標 ' + target + '秒');
+  face.append(status, readout, caption);
+  let started = false;
   let from = Date.now() + 3000;
   let accumulated = 0;
   let running = true;
@@ -1963,21 +1968,27 @@ function measureSet(ex, set) {
   const reset = action('やり直す', () => {
     from = Date.now() + 3000;
     accumulated = 0;
+    started = false;
     running = true;
     reached = false;
     tick();
   }, 'pill');
-  const apply = action('秒数を入力', () => {
+  function finish(record) {
     const seconds = Math.floor(elapsed() / 1000);
     if (!seconds || !sheet.open) return;
     set.sec = seconds;
     clearInterval(interval);
     saveTraining();
+    if (record) window.addEventListener('popstate', () => {
+      if (currentMode === 'train' && currentEntry().sets[index] === set && currentEntry().cursor === index) completeSet();
+    }, { once: true });
     sheet.close();
-  }, 'go');
+  }
+  const apply = action('調整', () => finish(false), 'pill');
+  const record = action('セット完了', () => finish(true), 'go');
   const controls = element('div', '', 'watch-controls');
-  controls.append(reset, pause);
-  content.append(status, face, controls, apply);
+  controls.append(reset, pause, apply);
+  content.append(face, controls, record);
   function tick() {
     const ms = elapsed();
     const seconds = Math.floor(ms / 1000);
@@ -1986,12 +1997,17 @@ function measureSet(ex, set) {
       accumulated = limit;
       running = false;
     }
+    if (remaining <= 0 && !started) {
+      started = true;
+      navigator.vibrate?.(80);
+    }
     if (seconds >= target && !reached) {
       reached = true;
       navigator.vibrate?.([100, 80, 100]);
     }
-    const message = remaining > 0 ? '開始まで' : seconds === 600 ? '計測上限の10分です' :
-      !running ? '一時停止中' : reached ? '目安を達成 ・ 計測中' : '計測中';
+    const message = remaining > 0 ? '開始まで' : seconds === 600 ? '10分' :
+      !running ? '一時停止中' : (index + 1) + 'セット目';
+    caption.textContent = (reached ? '✓ ' : '目標 ') + target + '秒';
     if (status.textContent !== message) status.textContent = message;
     readout.textContent = remaining > 0 ? String(remaining) :
       Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0');
@@ -1999,8 +2015,8 @@ function measureSet(ex, set) {
     face.classList.toggle('reached', reached);
     pause.disabled = remaining > 0 || seconds >= 600;
     pause.textContent = running ? '一時停止' : '再開';
-    apply.disabled = seconds < 1;
-    apply.textContent = seconds ? seconds + '秒を入力' : '秒数を入力';
+    record.disabled = apply.disabled = seconds < 1;
+    record.textContent = seconds ? seconds + '秒で完了' : 'セット完了';
   }
   tick();
   interval = setInterval(tick, 100);
