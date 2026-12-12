@@ -711,3 +711,11 @@ dialog.stopwatch{text-align:center}
 .install-guide ol{padding-left:1.5em}
 .install-guide li{margin-bottom:10px}
 .install-guide small{color:#c9d6ee}
+
+.insight{background:var(--ai);color:white;border-radius:22px;margin:18px 0;padding:20px;overflow-wrap:anywhere}
+.insight h2{font-weight:900;font-size:20px;line-height:1.35;margin-top:18px}
+.insight .insight-date{font-size:13px;color:#c3d3f0}
+.insight strong{display:block;color:#ff8765;margin:4px 0 8px;font-size:21px;font-weight:900}
+.insight p{font-size:14px}
+.insight .pill{color:white;border-color:#839bbc;margin-top:18px;min-height:44px;font-size:13px}
+.compose textarea{min-width:0;width:100%}

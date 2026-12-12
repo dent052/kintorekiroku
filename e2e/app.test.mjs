@@ -1062,8 +1062,8 @@ test('memo has only notes and coach opt-in; the exercise list adds and switches 
   await principles(page);
   await sheet(page).getByLabel('メモ', { exact: true }).fill('肩が重い');
   assert.equal(await sheet(page).getAttribute('aria-label'), 'メモ');
-  assert.deepEqual(await sheet(page).locator('button').allTextContents(), ['コーチに送る', '閉じる']);
-  const coach = sheet(page).getByRole('button', { name: 'コーチに送る', exact: true });
+  assert.deepEqual(await sheet(page).locator('button').allTextContents(), ['連携時にコーチに送る', '閉じる']);
+  const coach = sheet(page).getByRole('button', { name: '連携時にコーチに送る', exact: true });
   assert.equal(await coach.getAttribute('aria-pressed'), 'false');
   await coach.click();
   assert.equal(await coach.getAttribute('aria-pressed'), 'true');
@@ -1732,7 +1732,7 @@ test('reload restores exercise, unfinished input, completed sets, notes and the 
   await press(page, 'バンドロウ 1回増やす').click();
   await press(page, 'メモ').click();
   await sheet(page).getByLabel('メモ', { exact: true }).fill('再開するメモ');
-  await sheet(page).getByRole('button', { name: 'コーチに送る', exact: true }).click();
+  await sheet(page).getByRole('button', { name: '連携時にコーチに送る', exact: true }).click();
   await closeSheet(page);
   const firstValue = await page.locator('.counter .num').textContent();
   const pending = await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:training')));
@@ -2364,7 +2364,7 @@ test('coach timeline merges posts, own writing and sent training memos as actual
     { id: 'weekly', at: '2026-10-19', kind: 'weekly', text: '今週のまとめ' },
     { id: 'finding', at: '2026-10-18', kind: 'finding', text: '気付いたこと' }
   ];
-  const { page, errors, close } = await open({ data, extra: { 'kintore:posts': posts } });
+  const { page, errors, close } = await open({ github: { owner: 'me', repo: 'data', token: 't' }, data, extra: { 'kintore:posts': posts } });
   await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
   await tab(page, 'コーチ').click();
   assert.equal(await page.locator('.see.list .h1').textContent(), 'コーチ');
@@ -2388,7 +2388,7 @@ test('coach timeline merges posts, own writing and sent training memos as actual
 test('coach writing trims, prepends and persists messages without sending whitespace or vibrating', async () => {
   const data = fixture();
   data.messages = [{ id: 'old', at: '2026-10-19T12:00:00Z', text: '前の相談' }];
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await open({ github: { owner: 'me', repo: 'data', token: 't' }, data });
   const now = new Date('2026-10-21T12:00:00Z');
   await page.clock.install({ time: now });
   await page.clock.setFixedTime(now);
@@ -2521,10 +2521,10 @@ test('old data without messages renders every tab and the empty coach compose ba
     await tab(page, name).click();
     assert.equal(await page.getAttribute('.app', 'data-mode'), mode);
     if (mode === 'coach') {
-      assert.equal(await page.locator('.empty b').textContent(), 'まだやり取りはありません');
-      assert.equal(await page.locator('.empty p').textContent(), '下の欄からコーチに書けます。返事は翌朝 7:22 ごろ届きます。');
+      assert.equal(await page.locator('.empty b').textContent(), '振り返りメモ');
+      assert.doesNotMatch(await page.locator('.empty p').textContent(), /返事/);
       assert.equal(await page.locator('.press.compose textarea').count(), 1);
-      assert.ok(await press(page, '送る').isDisabled());
+      assert.ok(await press(page, '保存').isDisabled());
       assert.equal(await page.locator('.tl, .note, .tabs .badge').count(), 0);
     }
     await principles(page);
@@ -2537,7 +2537,7 @@ test('old data without messages renders every tab and the empty coach compose ba
 test('coach compose keeps Enter as a newline, sends multiline text and grows only to five lines', async () => {
   const data = fixture();
   data.messages = [];
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await open({ github: { owner: 'me', repo: 'data', token: 't' }, data });
   await tab(page, 'コーチ').click();
   const input = page.locator('.press.compose textarea');
   const send = press(page, '送る');
@@ -3327,6 +3327,26 @@ test('install guide uses a single native prompt on request with manual fallback 
   await page.evaluate(() => window.dispatchEvent(new Event('appinstalled')));
   assert.equal(await entry.count(), 0);
   await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('offline coach celebrates a later set gain and keeps reflections out of the coach inbox', async () => {
+  const data = fixture();
+  data.sessions.at(-1).sets[1].reps = 22;
+  const { page, errors, close } = await open({ data });
+  await tab(page, 'コーチ').click();
+  assert.match(await page.locator('.insight').textContent(), /腕立て伏せ2セット目.*＋6回/);
+  await page.locator('.insight button').click();
+  await page.getByText('‹ コーチ', { exact: true }).click();
+  await page.getByLabel('振り返りを書く').fill('次もこのフォームで');
+  await press(page, '保存').click();
+  assert.equal((await stored(page)).reflections[0].text, '次もこのフォームで');
+  assert.equal((await stored(page)).messages, undefined);
+  await page.reload();
+  await tab(page, 'コーチ').click();
+  assert.equal(await page.locator('.tw .t').textContent(), '次もこのフォームで');
+  assert.doesNotMatch(await page.locator('.see').textContent(), /返事/);
   assert.deepEqual(errors, []);
   await close();
 });

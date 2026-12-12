@@ -598,17 +598,64 @@ function markSeen(items) {
 
 const coachLabels = { reply: '返信', nudge: '今夜のメニュー', weekly: '週のまとめ', finding: '発見', reading: '読み物' };
 
+function workoutInsight(today) {
+  const latest = state.sessions.reduce((last, item) =>
+    item.sets.length && item.date <= today && (!last || item.date >= last.date) ? item : last, null);
+  if (!latest) return;
+  const card = element('section', '', 'insight');
+  const ids = [...new Set(latest.sets.map(set => set.exerciseId))];
+  card.append(element('p', shortDate(latest.date) + ' の振り返り　' + ids.length + '種目 ・ ' +
+    latest.sets.length + 'セット', 'insight-date'));
+  let highlight;
+  if (!latest.light) {
+    for (const id of ids) {
+      const ex = state.exercises.find(item => item.id === id);
+      const sets = latest.sets.filter(set => set.exerciseId === id);
+      const before = previousSetsFor(ex, latest.date);
+      const { changes } = compareSets(ex, sets, before);
+      const index = changes.findIndex((n, i) => i > 0 && n > 0);
+      const i = index >= 0 ? index : 0;
+      if (!(changes[i] > 0)) continue;
+      highlight = { ex, i, gain: changes[i], set: sets[i], previous: before[i] };
+      if (i > 0) break;
+    }
+  }
+  if (highlight) {
+    const { ex, i, gain, set, previous } = highlight;
+    const unit = ex.type === 'time' ? '秒' : '回';
+    const load = loadText(ex, set);
+    card.append(element('h2', ex.name + (load ? ' ・ ' + load : '')),
+      element('strong', (i + 1) + 'セット目　' + signed(gain) + unit),
+      element('p', '前回 ' + value(ex, previous) + unit + ' → 今回 ' + value(ex, set) + unit),
+      action('この種目の推移を見る ›', () => go('detail', { id: ex.id, from: 'coach' }), 'pill'));
+  } else {
+    const counts = new Map();
+    for (const set of latest.sets) {
+      const part = state.exercises.find(item => item.id === set.exerciseId).part;
+      counts.set(part, (counts.get(part) ?? 0) + 1);
+    }
+    card.append(element('h2', latest.light ? '軽めの日も、記録に残せた。' : 'この日に鍛えた部位'),
+      element('strong', [...counts].map(([part, n]) => part + ' ' + n + 'セット').join(' ・ ')),
+      element('p', '次回のために、フォームや体の感覚をメモしておこう。'));
+  }
+  view.append(card);
+}
+
 function renderCoach() {
   const now = new Date();
   const { posts, seen } = coachFeed();
   const unread = new Set(unreadPosts(posts, seen).map(post => post.id));
   const timeline = coachTimeline(state, posts);
-  const waiting = coachWaitingNote(timeline, now);
+  const connected = configured();
+  const waiting = connected && coachWaitingNote(timeline, now);
   view.append(element('h1', 'コーチ', 'h1'));
+  if (!connected && !posts.length) workoutInsight(localDate(now));
   if (!timeline.length) {
     const empty = element('div', '', 'empty');
-    empty.append(emptyIllustration(true), element('b', 'まだやり取りはありません'),
-      element('p', '下の欄からコーチに書けます。返事は翌朝 7:22 ごろ届きます。'));
+    if (connected || !view.querySelector('.insight')) empty.append(emptyIllustration(true));
+    empty.append(element('b', connected ? 'まだやり取りはありません' : '振り返りメモ'),
+      element('p', connected ? '下の欄からコーチに書けます。返事は翌朝 7:22 ごろ届きます。' :
+        '次に意識したいことを残そう。メモは記録と一緒に保存されます。'));
     view.append(empty);
   } else {
     const list = element('div', '', 'tl');
@@ -621,7 +668,7 @@ function renderCoach() {
       who.append(coach ? coachAvatar() : element('span', '私', 'av me'));
       if (coach && unread.has(item.id)) who.append(element('i', '', 'dot'));
       who.append(element('small', coachTimeLabel(item.at, now) +
-        (item.kind === 'memo' ? ' ・ トレーニングのメモ' : '')));
+        (item.kind === 'memo' ? ' ・ トレーニングのメモ' : item.kind === 'reflection' ? ' ・ 振り返り' : '')));
       if (coach) who.append(element('span', coachLabels[item.kind], 'tag'));
       body.append(who);
       if (item.kind === 'reply' && item.quote) body.append(element('p', item.quote, 'q'));
@@ -648,17 +695,18 @@ function renderCoach() {
   dock.className = 'press compose';
   const input = element('textarea');
   input.rows = 1;
-  input.placeholder = 'コーチに書く…';
+  input.placeholder = connected ? 'コーチに書く…' : '振り返りを書く…';
   input.maxLength = 1000;
-  input.setAttribute('aria-label', 'コーチに書く');
-  const send = action('送る', () => {
+  input.setAttribute('aria-label', connected ? 'コーチに書く' : '振り返りを書く');
+  const send = action(connected ? '送る' : '保存', () => {
     const text = input.value.trim();
     if (!text) return;
-    const previous = state.messages;
-    state.messages = [{ id: uid('m'), at: new Date().toISOString(), text },
+    const key = connected ? 'messages' : 'reflections';
+    const previous = state[key];
+    state[key] = [{ id: uid('m'), at: new Date().toISOString(), text },
       ...(Array.isArray(previous) ? previous : [])];
     if (!save()) {
-      state.messages = previous;
+      state[key] = previous;
       return;
     }
     input.value = '';
@@ -1860,7 +1908,7 @@ function trainingMore() {
     drawCoach();
   }, 'toggle');
   function drawCoach() {
-    coach.textContent = 'コーチに送る';
+    coach.textContent = configured() ? 'コーチに送る' : '連携時にコーチに送る';
     coach.classList.toggle('on', training.toCoach);
     coach.setAttribute('aria-pressed', String(training.toCoach));
     const knob = element('i');
@@ -2206,7 +2254,7 @@ function renderDetail() {
   const today = localDate(new Date());
   const body = screen.id === 'body';
   const ex = state.exercises.find(ex => ex.id === screen.id);
-  view.append(action(screen.from === 'today' ? '‹ ホーム' : '‹ 記録', back, 'back'),
+  view.append(action(screen.from === 'today' ? '‹ ホーム' : screen.from === 'coach' ? '‹ コーチ' : '‹ 記録', back, 'back'),
     element('h1', body ? '体重' : ex.name, 'exname'));
   const entries = body
     ? [...state.body].sort((a, b) => a.date.localeCompare(b.date))

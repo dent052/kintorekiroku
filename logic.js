@@ -15,7 +15,7 @@
  * @typedef {{date: string, reason: '風邪'|'疲れ'|'予定'|'その他'}} Skip
  * @typedef {{date: string, kg: number, waist: number|null}} Body
  * @typedef {{restSec: number}} Settings
- * @typedef {{version: 1, updatedAt: string, exercises: Exercise[], bands: Band[], templates: Template[], sessions: Session[], messages?: Message[], skips: Skip[], body: Body[], settings: Settings}} Data
+ * @typedef {{version: 1, updatedAt: string, exercises: Exercise[], bands: Band[], templates: Template[], sessions: Session[], messages?: Message[], reflections?: Message[], skips: Skip[], body: Body[], settings: Settings}} Data
  */
 
 /** @param {Date} d */
@@ -408,6 +408,7 @@ export function coachTimeline(data, posts) {
   return [
     ...posts.filter(post => coachKinds.includes(post.kind)),
     ...messages.map(message => ({ ...message, kind: 'message' })),
+    ...(data.reflections ?? []).map(item => ({ ...item, kind: 'reflection' })),
     ...data.sessions.filter(session => session.toCoach === true && session.note.trim())
       .map(session => ({ id: session.id, at: session.date, kind: 'memo', text: session.note }))
   ].sort((a, b) => coachTimestamp(b.at) - coachTimestamp(a.at));
@@ -581,9 +582,10 @@ function normalizeData(result) {
   for (const session of normalized.sessions) {
     if ('toCoach' in session && typeof session.toCoach !== 'boolean') delete session.toCoach;
   }
-  if ('messages' in result) {
-    normalized.messages = Array.isArray(result.messages)
-      ? cleanList(result.messages, entry =>
+  for (const key of ['messages', 'reflections']) {
+    if (!(key in result)) continue;
+    normalized[key] = Array.isArray(result[key])
+      ? cleanList(result[key], entry =>
         isText(entry.id) && isText(entry.at) && isText(entry.text) ? entry : null)
       : [];
   }
