@@ -324,10 +324,14 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .see.list{background:var(--paper)}
 .rhead{display:flex;justify-content:space-between;align-items:center}
 .bm2{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center;background:#fff;border:1px solid var(--hair);border-radius:16px;padding:10px 12px;margin-top:12px}
-.bm2 .figs{display:flex;gap:2px}.bm2 .figs svg{width:38px;height:60px}
-.bm2 .lg{display:grid;grid-template-columns:1fr 1fr 1fr;gap:2px 10px;font-size:12px;font-weight:700}
-.bm2 .lg span{display:flex;justify-content:space-between;border-bottom:1px solid var(--hair)}
-.bm2 .lg b{font:600 16px var(--num)}.bm2 .lg .z{color:var(--mute-ai)}
+.bm2 .figs{display:flex;gap:0;justify-content:center}
+.bm2 .figs svg{width:min(21vw,115px);height:auto}
+.bm2 .figs [data-part]{cursor:pointer}
+.bm2 .lg{display:grid;gap:0}
+.bm2 .lg .pill{display:grid;grid-template-columns:2.2em minmax(0,1fr) 24px;gap:6px;padding:0;border:0;text-align:left;min-height:40px;font-size:13px}
+.bm2 .lg i{height:6px;background:linear-gradient(to right,var(--ai) var(--share),#ebeff6 var(--share));border-radius:4px}
+.bm2 .lg b{font:700 19px var(--num);text-align:right}
+.bm2 .lg .z{color:var(--mute-ai)}
 .bm2 .k{grid-column:1/-1;margin-bottom:-6px}
 .xc{background:#fff;border:1px solid var(--hair);border-radius:16px;padding:12px 14px 10px;margin-top:10px}
 .xh{display:grid;grid-template-columns:34px 1fr 14px;gap:10px;align-items:center}
@@ -976,7 +980,7 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .gain-row small{color:#cedbf6;font:700 12px var(--ja)}
 .gain-row .num{font-size:32px}
 .gain-row .num small{color:inherit;margin-left:3px}
-@media(max-width:360px){.bm2 .figs svg{width:27px}.bm2 .lg{gap:2px 6px}.report-heading b{font-size:13px}}
+@media(max-width:360px){.bm2 .figs svg{width:19vw}.bm2 .lg .pill{gap:2px}.report-heading b{font-size:13px}}
 
 .welcome-art{padding:26px 20px 22px;margin:20px 0 16px;background-size:46% auto;flex:none}
 .welcome-art h1{display:flex;align-items:baseline;gap:5px;letter-spacing:0}

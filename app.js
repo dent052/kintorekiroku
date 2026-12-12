@@ -770,7 +770,7 @@ function addExercises(items, plan, details = {}) {
   return ids;
 }
 
-function showLibrary(plan, { count, onAdded, replace } = {}) {
+function showLibrary(plan, { count, onAdded, replace, part } = {}) {
   const { sheet, content } = homeSheet(replace ? '種目を入れ替える' : plan ? '今日の種目を選ぶ' : '種目をまとめて追加');
   sheet.classList.add('library');
   const query = element('input');
@@ -780,7 +780,7 @@ function showLibrary(plan, { count, onAdded, replace } = {}) {
   const list = element('div', '', 'library-list');
   const chosen = new Set();
   const filters = element('div', '', 'chips2');
-  let filter = replace?.exercise.part ?? 'すべて';
+  let filter = part ?? replace?.exercise.part ?? 'すべて';
   if (replace) sheet.classList.add('replacing');
   const typeName = item => exerciseTypes.find(([type]) => type === item.type)[1];
   const choices = library.filter(item => item.type !== 'band' || state.bands.length);
@@ -2906,7 +2906,7 @@ function weeklyReport(today) {
         });
       }
     }
-    const next = bodyMapCard('map', parts);
+    const next = bodyMapCard(parts, sessions);
     if (index) next.querySelector('.k').textContent = 'この週の部位（セット数）';
     const report = element('section', '', 'week-report');
     const heading = element('div', '', 'report-heading');
@@ -4370,18 +4370,25 @@ function bodyFigure(kind, view = 'front', parts = {}) {
     if (kind === 'today') return count || parts['全身'] ? '#D03C22' : '#B4BDCC';
     return kind === '全身' || kind === part ? '#D03C22' : '#B4BDCC';
   };
-  svg.innerHTML = `<circle cx="48" cy="14" r="10" fill="#DDE2EA"/>
-    <rect data-part="肩" x="24" y="28" width="16" height="12" rx="6" fill="${fill('肩')}"/>
-    <rect data-part="肩" x="56" y="28" width="16" height="12" rx="6" fill="${fill('肩')}"/>
-    ${view === 'back' ? `<path data-part="背中" d="M34 30h28l-4 30H38z" fill="${fill('背中')}"/>
-    <rect data-part="体幹" x="40" y="62" width="16" height="18" rx="5" fill="${fill('体幹')}"/>` :
-    `<rect data-part="胸" x="34" y="30" width="13" height="20" rx="5" fill="${fill('胸')}"/>
-    <rect data-part="胸" x="49" y="30" width="13" height="20" rx="5" fill="${fill('胸')}"/>
-    <rect data-part="体幹" x="38" y="52" width="20" height="30" rx="5" fill="${fill('体幹')}"/>`}
-    <rect data-part="腕" x="18" y="42" width="11" height="34" rx="5" fill="${fill('腕')}"/>
-    <rect data-part="腕" x="67" y="42" width="11" height="34" rx="5" fill="${fill('腕')}"/>
-    <rect data-part="脚" x="35" y="${view === 'back' ? 84 : 86}" width="12" height="${view === 'back' ? 58 : 56}" rx="6" fill="${fill('脚')}"/>
-    <rect data-part="脚" x="49" y="${view === 'back' ? 84 : 86}" width="12" height="${view === 'back' ? 58 : 56}" rx="6" fill="${fill('脚')}"/>`.replace(/>\s+</g, '><');
+  const back = view === 'back';
+  // 片側の輪郭を反転し、前面・背面で肩と股関節の位置をそろえる。
+  const limb = (part, path) => '<path data-part="' + part + '" fill="' + fill(part) + '" d="' + path + '"/>';
+  const side = [
+    limb('肩', 'M35 25Q24 23 22 31L20 40Q27 40 31 34Z'),
+    limb('腕', 'M21 41L29 37Q30 44 25 53L18 55Z M18 56L25 54Q24 63 16 74L12 72Q13 62 18 56Z'),
+    '<path fill="#B4BDCC" d="M12 73L16 75L15 82L10 85L9 79Z M36 135L42 135L42 144L30 144L30 141Z"/>',
+    limb('脚', back
+      ? 'M33 70Q41 65 47 71V81Q41 87 32 82Z M32 83Q39 88 47 83L43 104L36 105Q32 96 32 83Z M36 107L43 106Q46 114 42 124L42 135H36L34 117Z'
+      : 'M33 70L47 80L44 103Q42 108 36 104Q30 91 33 70Z M36 106Q39 109 44 107L44 118L42 135H36L34 118Z'),
+    back ? limb('体幹', 'M35 53L47 61V69Q41 65 34 68Z') :
+      limb('胸', 'M36 26L47 29V43Q39 47 31 40L31 35Z') +
+      limb('体幹', 'M32 43L39 46L40 66L46 76L34 68Z M40 46L47 45V51H41Z M41 52H47V58H41Z M41 59H47V74L41 65Z')
+  ].join('');
+  svg.innerHTML = '<circle cx="48" cy="11" r="8" fill="#DDE2EA"/>' +
+    '<path fill="#B4BDCC" d="M40 11Q41 19 44 20L43 22L36 25L48 28L60 25L53 22L52 20Q55 19 56 11Z"/>' +
+    '<g stroke="#fff" stroke-linejoin="round" stroke-width=".65">' +
+    (back ? limb('背中', 'M36 26L47 29V60L34 51L30 36Z M60 26L49 29V60L62 51L66 36Z') : '') +
+    side + '<g transform="translate(96 0) scale(-1 1)">' + side + '</g></g>';
   return svg;
 }
 
@@ -4392,27 +4399,52 @@ function partBadge(part) {
   return badge;
 }
 
-function bodyMapCard(kind, parts) {
-  const card = element('div', '', kind === 'map' ? 'bm2' : 'bm-card');
-  card.append(element('p', kind === 'map' ? '今週の部位（セット数）' : '今日きたえた部位', 'k'));
-  const map = element('div', '', kind === 'map' ? 'figs' : 'bodymap');
-  map.append(bodyFigure(kind, 'front', parts), bodyFigure(kind, 'back', parts));
-  if (kind === 'map') {
-    const legend = element('div', '', 'lg');
-    const order = ['胸', '背中', '脚', '肩', '腕', '体幹'];
-    const sorted = [...order].sort((a, b) =>
-      (parts[b] ?? 0) - (parts[a] ?? 0) || order.indexOf(a) - order.indexOf(b));
-    if (parts['全身'] > 0) sorted.push('全身');
-    for (const part of sorted) {
-      const count = parts[part] ?? 0;
-      const item = element('span', part, count ? '' : 'z');
-      item.append(element('b', String(count)));
-      legend.append(item);
+function bodyMapCard(parts, sessions) {
+  const card = element('div', '', 'bm2');
+  card.append(element('p', '今週の部位（セット数）', 'k'));
+  const map = element('div', '', 'figs');
+  map.append(bodyFigure('map', 'front', parts), bodyFigure('map', 'back', parts));
+  const legend = element('div', '', 'lg');
+  const order = ['胸', '背中', '脚', '肩', '腕', '体幹'];
+  if (parts['全身']) order.push('全身');
+  order.sort((a, b) => (parts[b] ?? 0) - (parts[a] ?? 0));
+  const max = parts[order[0]] || 1;
+  function open(part) {
+    const { sheet, content } = homeSheet(part + ' ・ ' + (parts[part] ?? 0) + 'セット');
+    const totals = new Map();
+    for (const session of sessions) {
+      for (const set of session.sets) totals.set(set.exerciseId, (totals.get(set.exerciseId) ?? 0) + 1);
     }
-    card.append(map, legend);
-  } else {
-    card.append(map);
+    for (const [id, n] of totals) {
+      const ex = state.exercises.find(item => item.id === id);
+      if (ex.part !== part) continue;
+      const row = action('', () => {
+        const date = sessions.find(day => day.sets.some(set => set.exerciseId === id)).date;
+        window.addEventListener('popstate', () => openTrend(id, 0, date), { once: true });
+        sheet.close();
+      }, 'row');
+      row.append(element('span', ex.name), element('b', n + 'セット ›'));
+      content.append(row);
+    }
+    content.append(action('＋ ' + part + 'の種目', () => {
+      window.addEventListener('popstate', () => showLibrary(false, { part }), { once: true });
+      sheet.close();
+    }, 'addrow'));
   }
+  map.addEventListener('click', e => {
+    const part = e.target.dataset.part;
+    if (part) open(part);
+  });
+  for (const part of order) {
+    const count = parts[part] ?? 0;
+    const item = action(part, () => open(part), 'pill' + (count ? '' : ' z'));
+    item.setAttribute('aria-label', part + ' ' + count + 'セット');
+    const bar = element('i');
+    bar.style.setProperty('--share', (100 * count / max) + '%');
+    item.append(bar, element('b', String(count)));
+    legend.append(item);
+  }
+  card.append(map, legend);
   return card;
 }
 

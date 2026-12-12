@@ -2704,7 +2704,7 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
       session.date >= '2026-10-19' && session.date <= '2026-10-25')) {
       for (const set of session.sets) expected[data.exercises.find(ex => ex.id === set.exerciseId).part]++;
     }
-    const legend = await page.locator('.bm2 .lg > span').evaluateAll(nodes => nodes.map(node => ({
+    const legend = await page.locator('.bm2 .lg > button').evaluateAll(nodes => nodes.map(node => ({
       part: node.firstChild.textContent, count: Number(node.querySelector('b').textContent),
       low: node.classList.contains('z'), color: getComputedStyle(node).color
     })));
@@ -2724,9 +2724,8 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
     assert.deepEqual(await page.locator('.bm2 .figs svg').evaluateAll(nodes =>
       nodes.map(node => [node.dataset.view, node.getAttribute('aria-hidden')])),
       [['front', 'true'], ['back', 'true']]);
-    assert.deepEqual(await page.locator('.bm2 .figs svg').evaluateAll(nodes =>
-      nodes.map(node => [node.getBoundingClientRect().width, node.getBoundingClientRect().height])),
-      [[38, 60], [38, 60]]);
+    assert.ok(await page.locator('.bm2 .figs svg').evaluateAll(nodes =>
+      nodes.every(node => node.getBoundingClientRect().width >= 60)));
     await principles(page);
     await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
     assert.equal(await page.locator('.bm2').count(), 0);
