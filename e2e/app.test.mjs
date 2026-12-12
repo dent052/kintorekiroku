@@ -3241,3 +3241,29 @@ test('training memo shows the previous workout without copying it into the new s
   assert.equal(await sheet(page).getByLabel('メモ', {exact:true}).inputValue(), '');
   await close();
 });
+
+test('history filters mixed days and loads older entries only on demand', async () => {
+  const data = fixture();
+  const day = data.sessions.at(-1).date;
+  data.skips.push({ date: day, reason: '風邪' });
+  for (let i = 1; i <= 30; i++) data.body.push({ date: '2020-04-' + String(i).padStart(2, '0'), kg: 70, waist: null });
+  const { page, errors, close } = await open({ data });
+  await page.setViewportSize({ width: 320, height: 640 });
+  await tab(page, '記録').click();
+  const filter = label => page.locator('.history-kinds').getByText(label, { exact: true }).click();
+  assert.equal(await page.locator('.dc, .rest').count(), 60);
+  await page.locator('.more-days').click();
+  assert.ok(await page.locator('.rest[data-date="2020-04-01"]').count());
+  await filter('筋トレ');
+  assert.equal(await page.locator('.rest').count(), 0);
+  assert.equal(await page.locator('.dc').count(), data.sessions.length);
+  await filter('休み');
+  assert.match(await page.locator('.rest[data-date="' + day + '"]').textContent(), /風邪/);
+  await filter('体重');
+  assert.match(await page.locator('.rest[data-date="' + day + '"]').textContent(), /体重 .*kg/);
+  await page.getByLabel('月', { exact: true }).selectOption('2020-04');
+  assert.equal(await page.locator('.rest').count(), 30);
+  await principles(page);
+  assert.deepEqual(errors, []);
+  await close();
+});

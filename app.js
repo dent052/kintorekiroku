@@ -25,6 +25,8 @@ let toastTimeout;
 let recordsView = 'day';
 let recordMonth = '';
 let recordFilter = '';
+let historyKind = 'all';
+let historyLimit = 60;
 let trendId = '';
 let trendPeriod = '';
 let calendarMonth = null; // 'YYYY-MM' shown in the records calendar; null = this month
@@ -3524,33 +3526,75 @@ function renderHistory(dates, exercises) {
   if (!exercises.some(item => item.id === recordFilter)) recordFilter = '';
   const months = [...new Set(dates.map(date => date.slice(0, 7)))];
   if (!months.includes(recordMonth)) recordMonth = '';
+  const kinds = [['all', 'すべて']];
+  if (exercises.length) kinds.push(['workout', '筋トレ']);
+  if (state.body.length) kinds.push(['body', '体重']);
+  if (state.skips.length) kinds.push(['rest', '休み']);
+  if (!kinds.some(([kind]) => kind === historyKind)) historyKind = 'all';
+  if (kinds.length > 2) {
+    const filters = element('div', '', 'record-tools history-kinds');
+    for (const [kind, label] of kinds) {
+      const button = action(label, () => {
+        historyKind = kind;
+        historyLimit = 60;
+        if (kind === 'body' || kind === 'rest') recordFilter = '';
+        render();
+        view.scrollTop = 0;
+      });
+      button.setAttribute('aria-pressed', String(kind === historyKind));
+      filters.append(button);
+    }
+    view.append(filters);
+  }
   const tools = element('div', '', 'record-tools');
   tools.append(recordSelect('月', [['', '全期間'], ...months.map(m => [m, m.replace('-', '年') + '月'])],
-    recordMonth, v => recordMonth = v),
+    recordMonth, v => { recordMonth = v; historyLimit = 60; }));
+  const compact = historyKind === 'body' || historyKind === 'rest';
+  if (exercises.length && !compact) tools.append(
     recordSelect('種目で絞り込む', [['', '全種目'], ...exercises.map(ex => [ex.id, ex.name])],
-      recordFilter, v => recordFilter = v));
-  view.append(tools, element('p', '種目をタップで前回比較、日付をタップで編集', 'record-tip'));
+      recordFilter, v => { recordFilter = v; historyLimit = 60; }));
+  if (historyKind === 'body') tools.append(action('体重の推移を見る', () =>
+    go('detail', { id: 'body', from: 'records' }), 'pill'));
+  view.append(tools, element('p', compact || !exercises.length ? '日付をタップで編集' :
+    '種目をタップで前回比較、日付をタップで編集', 'record-tip'));
+  function byDate(items) {
+    const result = new Map();
+    for (const item of items) {
+      if (!result.has(item.date)) result.set(item.date, []);
+      result.get(item.date).push(item);
+    }
+    return result;
+  }
+  const sessionsByDate = byDate(state.sessions);
+  const skipsByDate = byDate(state.skips);
+  const bodyByDate = new Map(state.body.map(entry => [entry.date, entry]));
   let previousMonth;
+  let shown = 0;
   for (const date of dates) {
     if (!date.startsWith(recordMonth)) continue;
-    const sessions = state.sessions.filter(session => session.date === date);
-    const sets = sessions.flatMap(session => session.sets);
+    const skips = skipsByDate.get(date) ?? [];
+    const body = bodyByDate.get(date);
+    if (historyKind === 'body' && !body || historyKind === 'rest' && !skips.length) continue;
+    const sessions = sessionsByDate.get(date) ?? [];
+    const sets = compact ? [] : sessions.flatMap(session => session.sets);
     const ids = [...new Set(sets.map(set => set.exerciseId))].filter(id => !recordFilter || id === recordFilter);
-    if (recordFilter && !ids.length) continue;
+    if ((recordFilter || historyKind === 'workout') && !ids.length) continue;
+    if (++shown > historyLimit) {
+      view.append(action('もっと前の記録を見る', () => { historyLimit += 60; render(); }, 'pill more-days'));
+      break;
+    }
     const month = date.slice(0, 7);
     if (month !== previousMonth) {
       view.append(element('p', month.slice(0, 4) + '年' + Number(month.slice(5)) + '月', 'mo'));
       previousMonth = month;
     }
-    const skips = state.skips.filter(skip => skip.date === date);
-    const body = state.body.find(entry => entry.date === date);
     const day = new Date(date + 'T12:00:00');
     const weekday = '日月火水木金土'[day.getDay()];
     if (!ids.length) {
       const row = action('', () => recordDay(date), 'rest');
       row.dataset.date = date;
       row.append(element('span', String(day.getDate()), 'num'),
-        document.createTextNode(weekday + ' ・ ' + (skips.length
+        document.createTextNode(weekday + ' ・ ' + (skips.length && historyKind !== 'body'
           ? skips.map(skip => '休み（' + skip.reason + '）').join(' ・ ')
           : '体重 ' + body.kg.toFixed(1) + 'kg')));
       view.append(row);

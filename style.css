@@ -691,3 +691,8 @@ dialog.stopwatch{text-align:center}
   .app[data-mode=train] .stepper .num{font-size:32px}
   .app[data-mode=train] .stack{gap:4px}
 }
+
+.history-kinds{gap:5px;margin:12px 0 -6px}
+.history-kinds button{min-height:42px;flex:1;padding:0 4px;font:700 13px var(--ja);background:white;border:1px solid var(--hair);border-radius:22px;color:var(--ai)}
+.history-kinds button[aria-pressed=true]{background:var(--ai);color:white;border-color:var(--ai)}
+.more-days{display:block;margin:16px auto;min-height:44px}
