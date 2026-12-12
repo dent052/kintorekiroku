@@ -914,3 +914,18 @@ dialog.stopwatch{text-align:center}
 .card-modes .pill{flex:1;justify-content:center;padding:0 6px;min-height:44px}
 .card-modes [aria-pressed=true]{background:white;color:var(--ai);border-color:white}
 .workout-card:has(.card-modes) canvas{width:min(100%,calc((90dvh - 276px)*.8))}
+.plan-heading,.launch,.plan-ex{display:flex;align-items:center;gap:10px}
+.plan-heading{justify-content:space-between}
+.launch .go{flex:1}
+.suggest::before{content:'✦';font-size:19px;color:var(--shu)}
+.launch .suggest{border-color:#6a7fa8;color:#fff;height:54px;border-radius:17px}
+.launch .suggest::before{color:#ff9d76}
+.plan-heading .suggest{font-size:13px;padding:0 10px;border-color:#d4dcee;background:#fff}
+.plan-ex{padding:12px 10px;background:#293e66;border-radius:16px}
+.plan-ex>div{flex:1;min-width:0;overflow-wrap:anywhere}
+.plan-ex b,.plan-ex small{display:block}
+.plan-ex small,.plan-reason{color:#cbd9f3;font-size:13px}
+.plan-ex .pill{height:44px;font-size:13px;padding-inline:12px}
+.planner .dialog-actions .go{flex:1}
+.planner .card-modes button{font-size:13px}
+@media(max-height:700px){.planner .stack{gap:7px}.plan-ex{padding:8px}.plan-heading .suggest{min-height:36px}}

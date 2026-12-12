@@ -1,5 +1,5 @@
 import { workoutCard } from './card.js';
-import { library, starters, searchKey, sameExercise } from './library.js';
+import { library, starters, searchKey, sameExercise, routineChoices } from './library.js';
 import { burst, closeFx, soundEnabled, toggleSound } from './break.js';
 import {
   compareSets, localDate, parseImport, value, load, recent, totalDays,
@@ -741,7 +741,7 @@ function menuName() {
 
 let starterIndex = 0;
 
-function addExercises(items, plan) {
+function addExercises(items, plan, details = {}) {
   const added = [];
   const ids = items.map(item => {
     const match = state.exercises.find(ex => !ex.archived && sameExercise(ex, item));
@@ -751,7 +751,7 @@ function addExercises(items, plan) {
     return ex.id;
   });
   const previous = menu;
-  const next = plan || !state.exercises.length ? { kind: 'custom', exerciseIds: ids } : null;
+  const next = plan || !state.exercises.length ? { kind: 'custom', exerciseIds: ids, ...details } : null;
   if (next && !saveMenu(next)) return false;
   state.exercises.push(...added);
   if (added.length && !save()) {
@@ -856,7 +856,8 @@ function welcome() {
   const title = element('h1', '今日の自分を、');
   title.append(element('br'), document.createTextNode('次の目標に。'));
   hero.append(title, action('BREAK! を体験', previewBreak, 'pill preview-break'));
-  const heading = element('h2', 'どこから始める？', 'starter-title');
+  const heading = element('div', '', 'plan-heading');
+  heading.append(element('h2', 'どこから始める？', 'starter-title'), action('おまかせ', planToday, 'pill suggest'));
   const tabs = element('div', '', 'starter-choices');
   const preview = element('div', '', 'starter-list');
   const count = element('div', '', 'starter-count');
@@ -900,8 +901,75 @@ function welcome() {
   dock.append(alternatives, begin);
 }
 
+function planToday() {
+  const today = localDate(new Date());
+  const parts = weekStats(state, today).partSets;
+  const { sheet, content } = homeSheet('おまかせメニュー');
+  sheet.classList.add('planner');
+  let place = 'home';
+  let count = lightToday() ? 1 : 2;
+  let pool, selected;
+  function choose() {
+    pool = routineChoices(place, parts);
+    selected = pool.filter((item, i) => i === 0 || pool[i - 1].part !== item.part).slice(0, 3);
+  }
+  const apply = action('', () => {
+    const ids = addExercises(selected, true, { planDate: today, count, place });
+    if (!ids) return;
+    sheet.close();
+    render();
+    view.scrollTop = 0;
+  }, 'go sm');
+  sheet.querySelector('.dialog-actions').append(apply);
+  function draw() {
+    content.replaceChildren();
+    const tabs = element('div', '', 'card-modes');
+    for (const [id, label] of [['home', '自宅・器具なし'], ['gym', 'ジム']]) {
+      const tab = action(label, () => {
+        if (place === id) return;
+        place = id;
+        choose();
+        draw();
+      }, 'pill');
+      tab.setAttribute('aria-pressed', String(id === place));
+      tabs.append(tab);
+    }
+    content.append(tabs, element('p', Object.values(parts).some(Boolean) ?
+      '今週のセット数が少ない部位を優先しました。' : '違う部位を組み合わせた3種目です。', 'plan-reason'));
+    selected.forEach((ex, index) => {
+      const row = element('div', '', 'plan-ex');
+      const label = element('div');
+      label.append(element('b', ex.name), element('small', ex.part + ' ・ 今週 ' +
+        (parts[ex.part] ?? 0) + 'セット'));
+      const swap = action('入替', () => {
+        const others = selected.filter(item => item !== ex);
+        const ordered = pool.slice(pool.indexOf(ex) + 1).concat(pool.slice(0, pool.indexOf(ex)));
+        selected[index] = ordered.find(item => !others.some(other => other.part === item.part));
+        draw();
+      }, 'pill');
+      swap.setAttribute('aria-label', ex.name + 'を入れ替える');
+      row.append(partBadge(ex.part), label, swap);
+      content.append(row);
+    });
+    if (lightToday()) content.append(element('p', '軽めの日 ・ 各1セット', 'plan-reason'));
+    else {
+      const sizes = element('div', '', 'card-modes');
+      for (const n of [1, 2, 3]) {
+        const button = action('各' + n + 'セット', () => { count = n; draw(); }, 'pill');
+        button.setAttribute('aria-pressed', String(n === count));
+        sizes.append(button);
+      }
+      content.append(sizes);
+    }
+    apply.textContent = 3 * count + 'セットで決定';
+  }
+  choose();
+  draw();
+}
+
 function plannedSets(id, today) {
   if (lightToday()) return 1;
+  if (menu.planDate === today && [1, 2, 3].includes(menu.count)) return menu.count;
   if (menu.kind === 'template') {
     return state.templates.find(item => item.id === menu.templateId)?.sets;
   }
@@ -1002,9 +1070,10 @@ function renderToday() {
   const plannedCount = resume ? training.entries.reduce((n, entry) => n + entry.goal, 0)
     : ids.reduce((n, id) => n + (plannedSets(id, today) ?? prefill(state, id, today).length), 0);
   const title = resume ? '途中から再開' : !ids.length ? 'メニューを選択' :
+    menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
     copied ? shortDate(menu.sourceDate) + 'のメニュー' : menu.kind === 'custom' ? '今日のメニュー' : menuName();
   hello.append(element('small', resume ? 'トレーニング中' :
-    copied ? '履歴から選択' : menu.kind === 'custom' ? '種目を選ぶ' : '今日のメニュー'), document.createTextNode(title));
+    menu.planDate === today ? 'おまかせ' : copied ? '履歴から選択' : menu.kind === 'custom' ? '種目を選ぶ' : '今日のメニュー'), document.createTextNode(title));
   const picker = action('種目を変える', () => changeMenu(), 'pill');
   const pencil = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   pencil.setAttribute('viewBox', '0 0 16 16');
@@ -1091,8 +1160,13 @@ function renderToday() {
       lines.append(row);
     }
     view.append(lines);
-    dock.append(action(resume ? '続きから' : '始める',
-      () => resume ? go('train') : startWorkout(), 'go'));
+    const start = action(resume ? '続きから' : '始める', () => resume ? go('train') : startWorkout(), 'go');
+    if (resume) dock.append(start);
+    else {
+      const launch = element('div', '', 'launch');
+      launch.append(action('おまかせ', planToday, 'pill suggest'), start);
+      dock.append(launch);
+    }
   }
 
   const news = element('div', '', 'feed');

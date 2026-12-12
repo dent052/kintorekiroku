@@ -18,6 +18,7 @@ export const library = [
   ['バイシクルクランチ', '体幹'], ['マウンテンクライマー', '全身', 'time'],
   ['バーピー', '全身'], ['ジャンピングジャック', '全身', 'time'],
   ['バンドロウ', '背中', 'band'], ['バンドプレス', '胸', 'band'],
+  ['バックエクステンション', '背中'], ['バードドッグ', '背中'], ['パイクプッシュアップ', '肩'],
   ['バンドカール', '腕', 'band']
 ].map(([name, part, type = 'reps']) => ({ name, part, type }));
 
@@ -34,4 +35,20 @@ export function searchKey(text) {
 
 export function sameExercise(a, b) {
   return a.type === b.type && searchKey(a.name) === searchKey(b.name);
+}
+
+// Prioritize less-trained areas this week. Home options need no equipment.
+const places = {
+  home: ['スクワット','腕立て伏せ','プランク','バックエクステンション','パイクプッシュアップ',
+    'ヒップリフト','膝つき腕立て伏せ','サイドプランク','バードドッグ','ランジ','クランチ','デッドバグ'],
+  gym: ['レッグプレス','チェストプレス','ラットプルダウン','ショルダープレス','アームカール',
+    'クランチ','レッグカール','ダンベルプレス','シーテッドロー','サイドレイズ','ハンマーカール',
+    'レッグレイズ','レッグエクステンション','ダンベルフライ','ダンベルロウ','プレスダウン','リアレイズ']
+};
+
+export function routineChoices(place, partSets) {
+  const choices = places[place].map(name => library.find(item => item.name === name));
+  const byPart = [...new Set(choices.map(item => item.part))]
+    .sort((a, b) => (partSets[a] ?? 0) - (partSets[b] ?? 0));
+  return byPart.flatMap(part => choices.filter(item => item.part === part));
 }
