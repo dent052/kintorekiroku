@@ -634,8 +634,13 @@ function workoutInsight(today) {
       const part = state.exercises.find(item => item.id === set.exerciseId).part;
       counts.set(part, (counts.get(part) ?? 0) + 1);
     }
-    card.append(element('h2', latest.light ? '軽めの日も、記録に残せた。' : 'この日に鍛えた部位'),
-      element('strong', [...counts].map(([part, n]) => part + ' ' + n + 'セット').join(' ・ ')),
+    const parts = element('div', '', 'insight-parts');
+    for (const [part, n] of counts) {
+      const tile = element('div');
+      tile.append(element('span', part), element('b', String(n), 'num'), element('small', 'セット'));
+      parts.append(tile);
+    }
+    card.append(element('h2', latest.light ? '軽めの日も、記録に残せた。' : 'この日に鍛えた部位'), parts,
       element('p', '次回のために、フォームや体の感覚をメモしておこう。'));
   }
   view.append(card);
@@ -2950,6 +2955,28 @@ function renderSettings() {
   dock.replaceChildren();
   view.replaceChildren(element('h1', '設定'));
 
+  const general = settingsSection('一般');
+  const sound = action('BREAK! 効果音', () => {
+    try {
+      if (!toggleSound()) return toast('この端末では効果音を使えません');
+      render();
+    } catch { toast('効果音の設定を保存できませんでした'); }
+  });
+  sound.className = 'sound-switch';
+  sound.append(element('span', soundEnabled() ? 'ON' : 'OFF'));
+  sound.setAttribute('aria-pressed', String(soundEnabled()));
+  if (!installed && !navigator.standalone && !window.matchMedia?.('(display-mode: standalone)').matches) {
+    general.append(action('ホーム画面に追加', installGuide, 'install-entry'));
+  }
+  general.append(sound);
+  general.append(
+    stepper('休憩秒数', state.settings.restSec, 30, 300, 15, value => {
+      state.settings.restSec = value;
+      save();
+      render();
+    }, '秒')
+  );
+
   const bands = settingsSection('バンド');
   bands.append(action('＋ バンド', () => editBand()));
   // 表示順は配列の並び。order は強度の値なので並べ替えでも削除でも変えない。
@@ -2974,34 +3001,13 @@ function renderSettings() {
     bands.append(row);
   });
 
-  const general = settingsSection('一般');
-  const sound = action('BREAK! 効果音　' + (soundEnabled() ? 'ON' : 'OFF'), () => {
-    try {
-      if (!toggleSound()) return toast('この端末では効果音を使えません');
-      render();
-    } catch { toast('効果音の設定を保存できませんでした'); }
-  });
-  sound.setAttribute('aria-pressed', String(soundEnabled()));
-  if (!installed && !navigator.standalone && !window.matchMedia?.('(display-mode: standalone)').matches) {
-    general.append(action('ホーム画面に追加', installGuide, 'install-entry'));
-  }
-  general.append(sound);
-  general.append(
-    stepper('休憩秒数', state.settings.restSec, 30, 300, 15, value => {
-      state.settings.restSec = value;
-      save();
-      render();
-    }, '秒')
-  );
-
-  renderGithubSettings();
-
   const backup = settingsSection('バックアップ');
   const file = element('input');
   file.type = 'file';
   file.hidden = true;
   file.addEventListener('change', () => importBackupFile(file));
   backup.append(
+    element('p', '記録をファイルに保存したり、新しい端末に移したりできます。', 'dim'),
     action('書き出し', () => {
       const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -3017,7 +3023,10 @@ function renderSettings() {
     file
   );
 
+  renderGithubSettings();
+
   const consult = settingsSection('AIに相談');
+  consult.append(element('p', '直近4週間の記録をコピーしてChatGPTを開きます。送信前に内容を確認できます。', 'dim'));
   consult.append(action('AIに相談', async () => {
     try {
       await navigator.clipboard.writeText(consultText(state, localDate(new Date())));
@@ -3125,13 +3134,12 @@ function renderGithubSettings() {
   const restore = action('GitHub から復元', restoreGithub);
   push.disabled = restore.disabled = !configured();
   buttons.append(push, restore);
-  section.append(
-    form,
-    link,
-    element('p', '対象はデータ用リポジトリ1つ、権限は Contents の Read and Write だけ', 'dim'),
-    buttons,
-    status
-  );
+  const details = element('details', '', 'sync-details');
+  details.append(element('summary', configured() ? '連携先を変更' : 'GitHub と連携する'),
+    form, link, element('p', 'データ用リポジトリ1つに、Contents の Read and Write 権限を設定します。', 'dim'));
+  if (configured()) section.append(status, buttons);
+  else section.append(element('p', '記録はこのブラウザに保存されます。GitHub への自動保存は任意です。', 'dim'));
+  section.append(details);
 }
 
 function editExercise(existing, navigate = true) {

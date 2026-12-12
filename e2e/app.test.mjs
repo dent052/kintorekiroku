@@ -892,7 +892,7 @@ test('settings has its original sections without exercise, template or bottom na
   await page.setViewportSize({ width: 360, height: 640 });
   await settings(page);
   assert.deepEqual(await page.locator('.see > section > h2').allTextContents(),
-    ['バンド', '一般', 'GitHub 保存', 'バックアップ', 'AIに相談']);
+    ['一般', 'バンド', 'バックアップ', 'GitHub 保存', 'AIに相談']);
   assert.equal(await page.locator('.press button').count(), 0);
   assert.equal(await page.locator('.nav').count(), 0);
   assert.equal(await page.getByRole('button', { name: '＋ バンド', exact: true }).count(), 1);

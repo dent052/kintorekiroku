@@ -719,3 +719,27 @@ dialog.stopwatch{text-align:center}
 .insight p{font-size:14px}
 .insight .pill{color:white;border-color:#839bbc;margin-top:18px;min-height:44px;font-size:13px}
 .compose textarea{min-width:0;width:100%}
+
+.insight-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:14px 0}
+.insight-parts>div{background:#2b4069;border-radius:12px;text-align:center;padding:10px 2px;font-weight:700;font-size:13px}
+.insight-parts .num{display:block;color:#ff896e;font-size:38px;padding:4px 0}
+.insight-parts small{color:#d5dff5}
+.app[data-mode=settings] .see{padding-inline:16px;gap:14px}
+.app[data-mode=settings] h1{font:900 30px/1.2 var(--ja);padding-left:4px}
+.settings-section{background:#26385d;border:1px solid #364b72;padding:14px 16px;border-radius:20px;gap:6px}
+.settings-section h2{font:900 17px var(--ja);margin-bottom:4px;color:#c4d3ef}
+.settings-section .dim{color:#c2cfeb;font-size:13px}
+.slab .settings-section button:not(.go):not(.chip){text-align:left;min-height:46px;padding:0;border-bottom:1px solid #43577d}
+.slab .settings-section button:last-child:not(.go):not(.chip){border:0}
+.slab .settings-section .actions button:not(.go):not(.chip){padding:0 12px;border:none}
+.settings-section .stepper .pm{background:var(--ai);border-radius:14px;font-size:24px}
+.settings-section .stack{gap:6px}
+.settings-section .sound-switch,.settings-section .install-entry{display:flex;justify-content:space-between;align-items:center}
+.sound-switch span{font-size:13px;min-width:56px;border-radius:18px;background:#172745;color:#d2dffa;text-align:center;line-height:30px}
+.sound-switch[aria-pressed=true] span{background:var(--shu);color:white}
+.install-entry::after,.sync-details summary::after{content:'›';font-size:24px;color:#c2cfeb}
+.sync-details summary{min-height:46px;cursor:pointer;font-weight:700;display:flex;align-items:center;justify-content:space-between}
+.sync-details[open] summary::after{transform:rotate(90deg)}
+.sync-details summary::-webkit-details-marker{display:none}
+.sync-details input{border-radius:10px;background:var(--ai);border:1px solid #536990}
+.sync-details form{margin-bottom:12px}
