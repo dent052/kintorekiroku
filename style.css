@@ -111,11 +111,9 @@ button, a, input, select, textarea { touch-action:manipulation; }
 .sumrow .t { font:700 46px/1 var(--num); margin-top:10px; }
 .sumrow .t b { font-weight:700; }
 .sumrow .t.hit b { color:var(--shu); }
-.sumrow .cmp { display:flex; justify-content:space-between; gap:10px; font-size:12px; font-weight:700; color:var(--mute); margin-top:8px; padding-top:8px; border-top:1px solid var(--hair); }
-.sumrow .cmp.ln2 { border:0; padding-top:0; margin-top:2px; }
-.sumrow .cmp b { color:var(--ai); }
-.sumrow .cmp b.up { color:var(--shu); }
-.sumrow .tot { flex:none; }
+.next-target{border-top:1px solid var(--hair);margin-top:8px;padding-top:10px;text-align:right;color:var(--mute);font-size:13px;font-weight:700}
+.next-target b{color:var(--ai);margin-left:5px;font-size:16px}
+.matrix td.gain{background:#e0f6ee;border-radius:8px;font-weight:900}
 .bl { display:grid; grid-template-columns:1fr auto 14px; gap:10px; align-items:baseline; min-height:50px; padding:8px 0; border-bottom:1px solid var(--hair); width:100%; text-align:left; }
 .bl .d { font-weight:700; color:var(--mute); font-size:13px; }
 .bl .num { font-size:28px; }
@@ -536,14 +534,12 @@ dialog.sheet { position:fixed; inset:auto 0 0; margin:0 auto; width:100%; max-wi
 .welcome-art{background:var(--ai) url('./start.svg') no-repeat right center / 47% auto;color:white;padding:22px 18px;border-radius:20px;margin:16px 0 22px}
 .welcome-art h1{font:900 clamp(24px,6.7vw,32px)/1.38 var(--ja);letter-spacing:-.035em}
 .preview-break::before{content:'▶';font-size:11px;margin-right:5px;color:#ff946b}
-.welcome-art .preview-break{color:#fff;border:1px solid #798ba8;font-size:13px;min-height:42px;padding:0 12px;margin-top:10px;background:#1c2b4bdb}
 .welcome-art{padding-bottom:15px}
 .dismiss-break{position:absolute;bottom:max(5vh,18px);min-height:44px;padding:0 18px;color:#e5d9df;font:700 13px var(--ja)}
 @media(prefers-reduced-motion:reduce){
   .shoutfx .hit{transform:none}
   .shoutfx canvas{display:none}
 }
-.starter-title{font:900 19px var(--ja)}
 .starter-choices,.welcome-alt{display:flex;gap:6px;margin-top:12px}
 .starter-choices .pill,.welcome-alt .pill{min-height:44px;flex:1;justify-content:center;padding:0 4px;border-color:var(--hair);background:#fff;font-size:14px}
 .starter-choices [aria-pressed=true]{background:var(--ai);border-color:var(--ai);color:#fff}
@@ -572,10 +568,8 @@ dialog.library:not([open]){display:none}
   .app[data-mode=today] .see{padding-top:12px}
   .welcome-art{padding:12px 14px;margin:10px 0;background-size:auto 110%}
   .welcome-art h1{font-size:22px;line-height:1.2}
-  .welcome-art .preview-break{margin-top:6px;min-height:38px;font-size:12px}
   .starter-list>div{min-height:46px}
   .starter-list,.starter-choices{margin-top:7px}
-  .starter-title{font-size:17px}
 }
 @media(max-width:365px){
   .app[data-mode=today] .see{padding-left:14px;padding-right:14px}
@@ -661,7 +655,6 @@ dialog.stopwatch{text-align:center}
 .watch-face small{color:#c0cde1;margin-top:10px}
 .watch-controls{display:flex;width:100%;gap:10px}
 .watch-controls .pill{justify-content:center;min-height:44px;flex:1}
-.watch-tip{font-size:13px;color:#c0cde1}
 .nav button{min-height:44px;min-width:44px}
 .nav .has-memo::after{content:'';display:inline-block;vertical-align:top;background:var(--shu-on-ai);border-radius:100%;width:7px;height:7px;margin:3px 0 0 2px}
 .last-note{background:var(--ai2);border-radius:12px;padding:12px;max-height:23dvh;overflow-y:auto}
@@ -790,7 +783,7 @@ dialog.stopwatch{text-align:center}
 .reuse-plan .pill{justify-content:center;background:white;color:var(--ai);border:0;min-height:44px}
 .reuse-plan small{color:#c6d6f3}
 
-/* 今日の勝負 */
+/* セット目標 */
 .challenge,.app[data-mode=train] .slot{
   --spark:#ff835a;
   position:relative;isolation:isolate;overflow:hidden;flex:none;border-radius:22px;
@@ -805,7 +798,7 @@ dialog.stopwatch{text-align:center}
 }
 .challenge::before,.slot.aimed::before{content:"";inset:0;position:absolute;z-index:-2;background:repeating-linear-gradient(124deg,transparent 0 13px,#a9c6ff22 13px 14px);mask-image:linear-gradient(90deg,transparent 32%,black)}
 .challenge-top{display:flex;align-items:center;justify-content:space-between;min-height:35px}
-.challenge-top>b,.focus-kicker{color:#ffb086;letter-spacing:.1em;font-size:13px;font-weight:900}
+.challenge-top>b{color:#ffb086;letter-spacing:.1em;font-size:13px;font-weight:900}
 .challenge-top .pill{background:#13223ef2;border:1px solid #ffffff70;color:white;font-size:12px;min-height:36px;padding:0 12px}
 .challenge p{font-size:16px;font-weight:900;max-width:82%;overflow-wrap:anywhere;text-shadow:0 1px 4px #101c36}
 .challenge-score{display:flex;align-items:baseline;gap:9px;margin-top:5px;line-height:1}
@@ -864,8 +857,6 @@ dialog.stopwatch{text-align:center}
 .shoutfx.victory .hit label{display:inline-block;font:900 16px var(--ja);letter-spacing:.08em;color:#241222;background:#ffda79;border-radius:3px;padding:5px 17px;margin-bottom:14px}
 .shoutfx.victory{background:radial-gradient(ellipse at center,#ad470f,#3e1116 46%,#090914 84%)}
 .shoutfx.victory .hit b{background:none;color:#ffd16b;font-size:17px}
-.first-goal{display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--mute);font:700 12px var(--ja)}
-.first-goal .pill{border:1px solid #ffbb9d;color:#a53618;background:#fff0e7;min-height:44px;flex:none;padding:0 12px;font-size:13px}
 
 /* 休憩中は残り時間と次の目標を並べ、タップで遠くから読める表示にする */
 .app[data-mode=train] .slot.recover{
@@ -881,18 +872,16 @@ dialog.stopwatch{text-align:center}
 }
 .slot.recover .restbar::before{content:"";position:absolute;inset:6px;z-index:-1;background:#101c36;border-radius:50%}
 .slot.recover .restbar.ready{background:#7ff0cb}
-.slot.recover .restbar .k,.clock-size{font:700 12px var(--ja);color:#cad7f3}
+.slot.recover .restbar .k{font:700 12px var(--ja);color:#cad7f3}
 .app[data-mode=train] .slot.recover .restbar .num{font:700 calc(var(--dial) * .37)/1 var(--num);margin:1px 0 4px;font-variant-numeric:tabular-nums}
 .app[data-mode=train] .slot.recover>.num{grid-area:1/2;align-self:end;font-size:54px}
 .slot.recover>.num+div{grid-area:2/2;align-self:start}
 .slot.recover>div:first-child{grid-area:1/2/3/3}
-.slot.recover .focus-kicker{font-size:11px}
 .slot.recover .next-cue{grid-column:1/-1;border-top:1px solid #ffffff47;margin-top:8px;padding-top:10px;font-weight:700;font-size:15px}
 .slot.recover+.track{height:0;margin:0}
 .app[data-mode=train] .slot.recover.large{--dial:min(66vw,29dvh,270px);display:flex;flex-direction:column;padding:14px;gap:8px;text-align:center}
 .slot.recover.large .restbar{order:-1}
 .app[data-mode=train] .slot.recover.large>.num,.slot.recover.large>.num+div{align-self:center}
-.slot.recover.large .focus-kicker{display:none}
 .slot.recover.large~.sets,.slot.recover.large~.focus-reminder{display:none}
 .app[data-mode=train] .press .sub{gap:10px}
 .app[data-mode=train] .press .sub button{justify-content:center;border:1px solid #617394;background:#26385d;border-radius:14px}
@@ -902,7 +891,7 @@ dialog.stopwatch{text-align:center}
   .app[data-mode=train] .slot.recover{--dial:105px;padding:10px;gap:4px 12px}
   .app[data-mode=train] .slot.recover>.num{font-size:40px}
   .slot.recover .restbar::before{inset:4px}
-  .slot.recover .restbar .k,.clock-size{font-size:11px}
+  .slot.recover .restbar .k{font-size:11px}
   .app[data-mode=train] .slot.recover.large{--dial:min(60vw,28dvh)}
 }
 .app[data-mode=train] .slot.recover~.sets{margin-top:10px;gap:3px}
@@ -929,3 +918,58 @@ dialog.stopwatch{text-align:center}
 .planner .dialog-actions .go{flex:1}
 .planner .card-modes button{font-size:13px}
 @media(max-height:700px){.planner .stack{gap:7px}.plan-ex{padding:8px}.plan-heading .suggest{min-height:36px}}
+
+/* 週ごとに、負荷を揃えて前回を超えたセットを振り返る */
+.bm2:has(.week-report){overflow:hidden;grid-template-columns:auto minmax(0,1fr);flex:none}
+.week-report{grid-column:1/-1;margin:-10px -12px 0;background:linear-gradient(125deg,#101c36,#253e6c);color:#fff;padding:10px 16px 14px}
+.report-heading,.report-stats{display:flex;align-items:center;justify-content:space-between}
+.report-heading b{font-size:15px;font-variant-numeric:tabular-nums}
+.report-heading .pill{font:700 24px/1 var(--ja);width:44px;min-height:44px;justify-content:center;padding:0;color:white;border-color:#ffffff3b}
+.report-heading .pill:disabled{opacity:.25}
+.report-stats{margin:16px 0 18px}
+.report-stats div{flex:1;display:grid;text-align:center;gap:6px;color:#dce6fc;font:700 12px var(--ja)}
+.report-stats div+div{border-left:1px solid #ffffff2e}
+.report-stats .num{font-size:44px;color:white}
+.report-stats div:last-child .num,.gain-row .num{color:#ff9569}
+.week-report .gain-row{width:100%;gap:12px;border:0;padding:10px 0;min-height:60px;text-align:left;color:white;border-radius:0;border-bottom:1px solid #ffffff29}
+.gain-row div{display:grid;flex:1;white-space:normal;overflow-wrap:anywhere}
+.gain-row small{color:#cedbf6;font:700 12px var(--ja)}
+.gain-row .num{font-size:32px}
+.gain-row .num small{color:inherit;margin-left:3px}
+@media(max-width:360px){.bm2 .figs svg{width:27px}.bm2 .lg{gap:2px 6px}.report-heading b{font-size:13px}}
+
+.welcome-art{padding:26px 20px 22px;margin:20px 0 16px;background-size:46% auto;flex:none}
+.welcome-art h1{display:flex;align-items:baseline;gap:5px;letter-spacing:0}
+.welcome-art h1 strong{font-size:58px}
+.welcome-art h1 span{font:700 15px var(--ja)}
+.welcome-art h1 i{font:500 19px var(--ja);color:#9dafcf;align-self:center;margin:0 5px}
+.welcome-art .starter-count{margin-top:20px;gap:8px}
+.welcome-art .starter-count button{border-color:#61769f;background:#203459;color:#fff;font-size:16px}
+.welcome-art .starter-count [aria-pressed=true]{color:var(--ai);background:white;border-color:white}
+.plan-heading .starter-choices{flex:1;margin:0}
+.plan-heading .suggest{min-height:44px;border-color:#c5cfdf;background:white}
+.brand .pill{font-size:13px;letter-spacing:2px}
+.challenge-top .edit-focus{padding:0;width:40px;height:40px;justify-content:center;border-radius:50%}
+.edit-focus svg{stroke:white;fill:none;width:18px;height:18px}
+.challenge-top p{line-height:1.4}
+.challenge:not(.won) .challenge-score{margin:7px 0 3px}
+.challenge-score small{margin-left:8px}
+.challenge:not(.won) .challenge-top p{font-size:17px}
+.app[data-mode=train] .slot>.num[data-unit]::after{content:attr(data-unit);font:700 16px var(--ja);margin-left:3px}
+.app[data-mode=train] .slot:has(.first-goal){grid-template-columns:auto 1fr auto}
+.app[data-mode=train] .slot:has(.first-goal):not(:has(>.num)){grid-template-columns:1fr auto}
+.slot .first-goal{color:white;border-color:#ffffff66;min-height:44px;font-size:13px;padding-inline:10px}
+.app[data-mode=train] .slot:has(.first-goal) b{font-size:17px}
+.counter .big .val{border-bottom:2px solid #8396b7;border-radius:0}
+.dismiss-break{right:16px;top:16px;bottom:auto;width:44px;height:44px;padding:0;font:400 28px/1 var(--ja);border:1px solid #ffffff50;border-radius:50%}
+@media(max-width:360px),(max-height:700px){
+  .welcome-art{padding:16px;margin:12px 0}
+  .welcome-art h1 strong{font-size:42px}
+  .welcome-art h1 span{font-size:13px}
+  .welcome-art .starter-count{margin-top:10px}
+  .plan-heading{gap:6px}
+  .plan-heading .suggest{padding:0 8px}
+  .challenge:not(.won) .challenge-top p{font-size:14px}
+}
+
+.shoutfx .hit b:empty{display:none}

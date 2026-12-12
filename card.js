@@ -6,7 +6,7 @@ export function workoutCard({ date, days, weekDays, sets, exercises, bests, brea
   canvas.setAttribute('role', 'img');
   const stats = highlight ? [['セット', sets], ['種目', exercises], ['通算日数', days]] : [['種目', exercises], breaks ? ['突破', breaks] : ['今週の日数', weekDays],
     bests ? ['自己ベスト', bests] : ['通算日数', days]];
-  const footer = bests ? '通算 ' + days + ' 日目' : '今日も、積み重ねた。';
+  const footer = '通算 ' + days + ' 日目';
   canvas.setAttribute('aria-label', date + ' 通算' + days + '日目 ' + exercises + '種目 ' +
     sets + 'セット 今週' + weekDays + '日' + (breaks ? ' 突破' + breaks + '種目' : '') +
     (bests ? ' 自己ベスト' + bests + '種目' : '') + (highlight ? ' ' + highlight.title + ' ' + highlight.result : ''));
@@ -60,10 +60,7 @@ export function workoutCard({ date, days, weekDays, sets, exercises, bests, brea
     ctx.stroke();
     ctx.restore();
   }
-  label(highlight ? 'SET  /  HIGHLIGHT' : 'WORKOUT  /  LOG', 76, 110, 38);
-  ctx.textAlign = 'right';
-  label(date.replaceAll('-', '.'), 1004, 110, 38, pale);
-  ctx.textAlign = 'left';
+  label(date.replaceAll('-', '.'), 76, 110, 38, pale);
   stripe(76, 158, 928, 3, '#61769b');
   ctx.save();
   ctx.transform(1, 0, -0.13, 1, 0, 0);
@@ -84,7 +81,7 @@ export function workoutCard({ date, days, weekDays, sets, exercises, bests, brea
     label(count, x, 1118, 112, white, 270);
   }
   stripe(76, 1192, 928, 3, '#61769b');
-  label(footer, 76, 1282, 42);
+  if (bests && !highlight) label(footer, 76, 1282, 42);
   ctx.textAlign = 'right';
   label('筋トレ記録', 1004, 1282, 40, pale);
   return canvas;

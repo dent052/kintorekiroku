@@ -643,8 +643,7 @@ function workoutInsight(today) {
       tile.append(element('span', part), element('b', String(n), 'num'), element('small', 'セット'));
       parts.append(tile);
     }
-    card.append(element('h2', latest.light ? '軽めの日も、記録に残せた。' : 'この日に鍛えた部位'), parts,
-      element('p', '次回のために、フォームや体の感覚をメモしておこう。'));
+    card.append(parts);
   }
   view.append(card);
 }
@@ -659,12 +658,11 @@ function renderCoach() {
   view.append(element('h1', 'コーチ', 'h1'));
   if (!connected && !posts.length) workoutInsight(localDate(now));
   if (!timeline.length) {
-    const empty = element('div', '', 'empty');
-    if (connected || !view.querySelector('.insight')) empty.append(emptyIllustration(true));
-    empty.append(element('b', connected ? 'まだやり取りはありません' : '振り返りメモ'),
-      element('p', connected ? '下の欄からコーチに書けます。返事は翌朝 7:22 ごろ届きます。' :
-        '次に意識したいことを残そう。メモは記録と一緒に保存されます。'));
-    view.append(empty);
+    if (!view.querySelector('.insight')) {
+      const empty = element('div', '', 'empty');
+      empty.append(emptyIllustration(true), element('b', connected ? 'まだやり取りはありません' : '振り返りメモ'));
+      view.append(empty);
+    }
   } else {
     const list = element('div', '', 'tl');
     for (const item of timeline) {
@@ -833,7 +831,7 @@ function showLibrary(plan, { count, onAdded } = {}) {
 }
 
 function previewBreak() {
-  burst(3, true, '前回の3セット目より ＋1回', 'サンプル ・ 記録は残りません');
+  burst(3, true, '＋1回', 'サンプル ・ 記録は残りません');
 }
 
 function welcome() {
@@ -842,7 +840,7 @@ function welcome() {
   icon.src = './icon.svg';
   icon.alt = '';
   brand.append(icon, element('b', '筋トレ記録'));
-  const more = action('その他', () => {
+  const more = action('•••', () => {
     const { sheet, content } = homeSheet('その他の記録');
     for (const [title, open] of [['体重を記録', () => recordBody()], ['今日は休む', () => recordRest()]]) {
       content.append(action(title, () => {
@@ -851,21 +849,22 @@ function welcome() {
       }, 'row'));
     }
   }, 'pill');
+  more.setAttribute('aria-label', 'その他');
   brand.append(more);
   const hero = element('div', '', 'welcome-art');
-  const title = element('h1', '今日の自分を、');
-  title.append(element('br'), document.createTextNode('次の目標に。'));
-  hero.append(title, action('BREAK! を体験', previewBreak, 'pill preview-break'));
-  const heading = element('div', '', 'plan-heading');
-  heading.append(element('h2', 'どこから始める？', 'starter-title'), action('おまかせ', planToday, 'pill suggest'));
+  const total = element('strong', '1', 'num');
+  const title = element('h1');
+  title.append(element('strong', '3', 'num'), element('span', '種目'), element('i', '×'), total, element('span', 'セット'));
+  hero.append(title);
   const tabs = element('div', '', 'starter-choices');
   const preview = element('div', '', 'starter-list');
   const count = element('div', '', 'starter-count');
   let setCount = 1;
-  count.append(element('span', '各種目のセット数'));
+  count.setAttribute('aria-label', '各種目のセット数');
   for (const size of [1, 2, 3]) {
     const select = action(String(size), () => {
       setCount = size;
+      total.textContent = String(size);
       for (const button of count.querySelectorAll('button')) {
         button.setAttribute('aria-pressed', String(button === select));
       }
@@ -886,18 +885,20 @@ function welcome() {
     for (const name of preset.names) {
       const ex = library.find(item => item.name === name);
       const row = element('div');
-      row.append(partBadge(ex.part), element('b', name), element('small',
-        ex.part + ' ・ ' + exerciseTypes.find(([type]) => type === ex.type)[1]));
+      row.append(partBadge(ex.part), element('b', name), element('small', ex.part));
       preview.append(row);
     }
     begin.textContent = preset.names.length + '種目で始める';
   }
-  starters.forEach(({ title }, index) => tabs.append(action(title, () => change(index), 'pill')));
+  starters.forEach((_, index) => tabs.append(action(['自宅', 'ジム', '体幹'][index], () => change(index), 'pill')));
   change(starterIndex);
   const alternatives = element('div', '', 'welcome-alt');
   alternatives.append(action('一覧から選ぶ', () => showLibrary(true, { count: setCount }), 'pill'),
     action('＋ 新しい種目', () => go('exercise-editor', { addToMenu: true }), 'pill'));
-  view.append(brand, hero, heading, tabs, preview, count);
+  hero.append(count);
+  const choices = element('div', '', 'plan-heading');
+  choices.append(tabs, action('おまかせ', planToday, 'pill suggest'));
+  view.append(brand, hero, choices, preview);
   dock.append(alternatives, begin);
 }
 
@@ -934,8 +935,7 @@ function planToday() {
       tab.setAttribute('aria-pressed', String(id === place));
       tabs.append(tab);
     }
-    content.append(tabs, element('p', Object.values(parts).some(Boolean) ?
-      '今週のセット数が少ない部位を優先しました。' : '違う部位を組み合わせた3種目です。', 'plan-reason'));
+    content.append(tabs);
     selected.forEach((ex, index) => {
       const row = element('div', '', 'plan-ex');
       const label = element('div');
@@ -1015,31 +1015,42 @@ function challengePanel(pick, sets, options) {
   const { label, unit, actual, changed, won } = challengeResult(pick, sets);
   const panel = element('section', '', 'challenge' + (won ? ' won' : ''));
   const top = element('div', '', 'challenge-top');
-  top.append(element('b', won ? 'BREAK!' : options ? '今日の勝負' : '勝負セット'));
-  if (options?.length > 1) top.append(action('目標を選ぶ', () => {
-    const { sheet, content } = homeSheet('今日の勝負を選ぶ');
-    content.append(element('p', '一番伸ばしたいセットをひとつ選ぼう。ほかのセットでも突破は狙えます。', 'dim'));
-    for (const option of options) {
-      const info = challengeResult(option, []);
-      const row = action('', () => {
-        focusPick = option;
-        sheet.close();
-        render();
-      }, 'row pick-row');
-      row.setAttribute('aria-pressed', String(option === pick));
-      row.append(element('span', info.label), element('b', option.goal + info.unit));
-      content.append(row);
-    }
-  }, 'pill'));
+  top.append(won ? element('b', 'BREAK!') : element('p', label));
+  if (options?.length > 1) {
+    const edit = action('', () => {
+      const { sheet, content } = homeSheet('目標を選ぶ');
+      for (const option of options) {
+        const info = challengeResult(option, []);
+        const row = action('', () => {
+          focusPick = option;
+          sheet.close();
+          render();
+        }, 'row pick-row');
+        row.setAttribute('aria-pressed', String(option === pick));
+        row.append(element('span', info.label), element('b', option.goal + info.unit));
+        content.append(row);
+      }
+    }, 'pill edit-focus');
+    edit.setAttribute('aria-label', '目標を選ぶ');
+    edit.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4z M14 6l4 4"/></svg>';
+    top.append(edit);
+  }
   const score = element('div', '', 'challenge-score');
   const next = actual ?? pick.goal;
-  const baseline = pick.personal ? (actual === undefined ? '目標' : '目標 ' + pick.goal + unit) : '前回 ' + pick.old + unit;
-  score.append(element('span', baseline), element('i', '→'),
-    element('strong', String(next), 'num'), element('b', unit));
-  panel.append(top, element('p', label), score);
-  if (changed) panel.replaceChildren(top, element('p', state.exercises.find(ex => ex.id === pick.id)?.name ?? label), element('strong', '負荷を変えて記録'));
-  else if (actual !== undefined) panel.append(element('small',
-    won ? '目標 ' + pick.goal + unit + ' 達成' : '目標 ' + pick.goal + unit + ' まであと' + (pick.goal - actual) + unit));
+  const baseline = pick.personal ? pick.goal : pick.old;
+  if (!pick.personal || actual !== undefined) {
+    score.append(element('span', baseline + unit), element('i', '→'));
+  }
+  score.append(element('strong', String(next), 'num'), element('b', unit));
+  panel.append(top);
+  if (won) panel.append(element('p', label));
+  if (changed) panel.append(element('strong', '負荷変更'));
+  else {
+    panel.append(score);
+    if (actual !== undefined && !won) score.append(element('small', 'あと' + (pick.goal - actual) + unit));
+    panel.setAttribute('aria-label', label + ' 目標' + pick.goal + unit +
+      (actual === undefined ? '' : ' 記録' + actual + unit));
+  }
   return panel;
 }
 
@@ -1072,8 +1083,7 @@ function renderToday() {
   const title = resume ? '途中から再開' : !ids.length ? 'メニューを選択' :
     menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
     copied ? shortDate(menu.sourceDate) + 'のメニュー' : menu.kind === 'custom' ? '今日のメニュー' : menuName();
-  hello.append(element('small', resume ? 'トレーニング中' :
-    menu.planDate === today ? 'おまかせ' : copied ? '履歴から選択' : menu.kind === 'custom' ? '種目を選ぶ' : '今日のメニュー'), document.createTextNode(title));
+  hello.textContent = title;
   const picker = action('種目を変える', () => changeMenu(), 'pill');
   const pencil = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   pencil.setAttribute('viewBox', '0 0 16 16');
@@ -1118,15 +1128,14 @@ function renderToday() {
   }
 
   if (!state.exercises.some(ex => !ex.archived)) {
-    view.append(element('p', 'まず種目を登録しましょう', 'lines'));
+
     dock.append(action('＋ 新しい種目',
       () => go('exercise-editor', { addToMenu: true }), 'go'));
   } else {
     const lines = element('div', '', 'lines');
     if (!ids.length) {
       const hint = element('div', '', 'empty-plan');
-      hint.append(element('b', '今日の種目が未選択です'),
-        element('p', '「種目を変える」から、登録済みの種目を選べます。'));
+      hint.append(element('b', '種目未選択'));
       lines.append(hint);
     }
     for (const id of ids) {
@@ -1136,8 +1145,7 @@ function renderToday() {
       const first = previous && firstSet(state, ex, previous);
       const result = first && firstSetResult(state, id, previous.date, first);
       let detail = first ? '前回 ' + value(ex, first) + (ex.type === 'time' ? '秒' : '') : '初回';
-      if (result?.kind === 'clear') detail += ' ・ 突破';
-      if (result?.kind === 'short') detail += ' ・ あと' + result.diff;
+
       if (ex.type === 'weight' && first) detail = loadText(ex, first) + ' ・ ' + detail;
       if (ex.type === 'band') {
         const band = state.bands.find(item => item.id === first?.bandId) ??
@@ -1147,7 +1155,7 @@ function renderToday() {
       const row = action('', () => go('detail', { id, from: 'today' }), 'ln tap icon');
       row.dataset.exerciseId = id;
       const name = element('span', ex.name, 'name');
-      name.append(element('small', detail));
+      if (first) name.append(element('small', detail));
       const number = element('span', '', 'num' + (result?.kind === 'short' ? ' carry' : ''));
       if (target.kind === 'base' || target.kind === 'up') {
         number.classList.add('word');
@@ -1538,8 +1546,7 @@ function renderTrainPaper() {
   } else if (upcoming && upcoming.changes.at(-1) !== null) {
     const last = value(ex, previousSets[done.length]);
     const suffix = unit || '回';
-    card = { kind: 'goal', num: last + 1, title: (done.length + 1) + 'セット目の目標' + (unit && '（秒）'),
-      small: '前回 ' + last + suffix };
+    card = { kind: 'goal', num: last + 1, title: (done.length + 1) + 'セット目' };
     if (done.length + 1 === entry.goal && upcoming.delta !== null) {
       const need = value(ex, entry.sets[done.length]) - upcoming.delta + 1;
       card.small = need > 0 ? '合計突破まで ' + need + suffix : '合計突破済み';
@@ -1550,8 +1557,7 @@ function renderTrainPaper() {
     card = { title: '前回' + (ex.type === 'time' ? '60秒' : '20回') + '以上', kind: 'goal',
       small: target.next + 'を検討' };
   } else if (target.value !== undefined && !result) {
-    card = { num: target.value, title: '今日のライン' + (unit && '（秒）'), kind: 'goal',
-      small: previousSets[0] ? '前回 ' + value(ex, previousSets[0]) + unit : '' };
+    card = { num: target.value, title: '1セット目', kind: 'goal' };
   } else if (target.value !== undefined) {
     card = result.kind === 'clear'
       ? { num: value(ex, done[0]), title: '突破', kind: 'clear',
@@ -1562,17 +1568,20 @@ function renderTrainPaper() {
     card = done.length
       ? { title: done.length >= entry.goal ? '記録しました' : (done.length + 1) + 'セット目',
         small: 'ここまで ' + done.reduce((n, item) => n + value(ex, item), 0) + (unit || '回') }
-      : { title: '初回の記録', kind: 'goal', small: '実際にできた' +
-        (unit ? '秒数' : '回数') + 'を入力。次回の目標になります。' };
+      : { title: '1セット目', kind: 'goal' };
   }
   const focus = training.focus;
   const personal = focus?.personal && focus.id === ex.id;
   if (personal && !done.length && !rest?.verdict) {
-    card = { kind: 'goal', num: focus.goal, title: '最初の目標' + (unit && '（秒）'), small: 'できた数を下に入力' };
+    card = { kind: 'goal', num: focus.goal, title: '1セット目' };
   }
   const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
     (justCompleted && card.kind?.startsWith('verdict') ? ' in' : ''));
-  if (card.num !== undefined) slot.append(element('span', String(card.num), 'num'));
+  if (card.num !== undefined) {
+    const amount = element('span', String(card.num), 'num');
+    if (card.kind === 'goal') amount.dataset.unit = unit || '回';
+    slot.append(amount);
+  }
   const detail = element('div');
   detail.append(element('b', card.title));
   if (card.small) detail.append(element('small', card.small));
@@ -1585,8 +1594,7 @@ function renderTrainPaper() {
     }, 'restbar pill');
     timer.setAttribute('aria-pressed', String(!!rest.large));
     timer.setAttribute('aria-label', rest.large ? '休憩タイマーを戻す' : '休憩タイマーを拡大');
-    timer.append(element('span', '休憩', 'k'), element('span', '', 'num'),
-      element('span', rest.large ? '戻す' : '拡大', 'clock-size'));
+    timer.append(element('span', '休憩', 'k'), element('span', '', 'num'));
     slot.classList.add('recover');
     if (rest.large) slot.classList.add('large');
     slot.append(timer);
@@ -1602,22 +1610,18 @@ function renderTrainPaper() {
   const aimed = focus?.id === ex.id && focus.index === done.length && done.length < entry.goal;
   if (aimed && !card.kind?.startsWith('verdict')) {
     const info = challengeResult(focus, [...done, entry.sets[done.length]]);
-    if (!info.changed) {
-      slot.classList.add('aimed');
-      detail.prepend(element('span', '勝負セット', 'focus-kicker'));
-    }
+    if (!info.changed) slot.classList.add('aimed');
   }
   view.append(slot, track);
-  if (!training.light && !done.length && !previousSets.length && (!focus || personal)) {
+  if (!rest && !training.light && !done.length && !previousSets.length && (!focus || personal)) {
     const amount = value(ex, entry.sets[0]);
-    const choose = action(personal ? '目標を解除' : amount + (unit || '回') + 'を目標にする', () => {
+    const choose = action(personal ? '目標を解除' : '目標 ' + amount + (unit || '回'), () => {
       training.focus = personal ? null : { id: ex.id, index: 0, goal: amount, personal: true };
       render();
     }, 'pill');
     choose.disabled = !personal && !amount;
-    const intro = element('div', '', 'first-goal');
-    intro.append(element('span', personal ? '達成で BREAK!' : '下の数字で目標を設定'), choose);
-    view.append(intro);
+    choose.classList.add('first-goal');
+    slot.append(choose);
   }
   const table = element('div', '', 'sets');
   const header = element('div', '', 'hd');
@@ -1652,7 +1656,7 @@ function renderTrainPaper() {
   if (focus && focus.id !== ex.id) {
     const info = challengeResult(focus, session?.sets ?? []);
     if (info.actual === undefined || info.won) view.append(element('p',
-      (info.won ? 'BREAK!　' : '勝負　') + info.label + '　' + (info.actual ?? focus.goal) + info.unit, 'focus-reminder'));
+      (info.won ? 'BREAK!　' : '★　') + info.label + '　' + (info.actual ?? focus.goal) + info.unit, 'focus-reminder'));
   }
   if (rest) updateRest();
 }
@@ -1842,8 +1846,7 @@ function measureSet(ex, set) {
   }, 'go');
   const controls = element('div', '', 'watch-controls');
   controls.append(reset, pause);
-  content.append(status, face, controls, apply,
-    element('p', '入力後に「セット目を完了」で記録します。', 'watch-tip'));
+  content.append(status, face, controls, apply);
   function tick() {
     const ms = elapsed();
     const seconds = Math.floor(ms / 1000);
@@ -1943,12 +1946,12 @@ function counter(ex, set, parent = dock) {
     return control;
   }
   row.append(button(-1), big, button(1));
-  const hint = element('p', '数字を押すと直接入力', 'hint2');
+  parent.append(row);
   if (time && parent === dock) {
-    hint.classList.add('with-stopwatch');
+    const hint = element('div', '', 'hint2 with-stopwatch');
     hint.append(action('時間を計る', () => measureSet(ex, set), 'measure'));
+    parent.append(hint);
   }
-  parent.append(row, hint);
   draw();
 }
 
@@ -2098,8 +2101,8 @@ function completeSet() {
     verdict = { value: value(ex, set), title: '目標達成', small: '最初の目標 ' + focus.goal + unit, clear: true };
     navigator.vibrate?.(60);
   }
-  const message = personal ? '初めての突破　' + value(ex, set) + unit : first ? 'ライン突破　' + value(ex, set) + unit :
-    gain > 0 ? '前回の' + sets.length + 'セット目より ' + signed(gain) + unit : '合計で前回を突破';
+  const message = personal ? '目標達成　' + value(ex, set) + unit : first ? 'ライン突破　' + value(ex, set) + unit :
+    gain > 0 ? signed(gain) + unit : '合計 ' + signed(comparison.delta) + unit;
   const total = (final ? '合計 ' : 'ここまで ') + comparison.total + unit +
     (final && comparison.delta !== null ? '（' + signed(comparison.delta) + unit + '）' : '');
   if (!first && cleared && maximum === null) {
@@ -2117,7 +2120,7 @@ function completeSet() {
   if (cleared || maximum !== null) {
     const best = maximum !== null ? '★ 自己ベスト更新 ' + value(ex, set) + unit : '';
     burst(sets.length, final, cleared ? message : '自己ベスト更新　' + value(ex, set) + unit,
-      [cleared && best, (!best || final || !cleared) && total].filter(Boolean).join(' ・ '), hit);
+      [cleared && best, (final || !cleared) && total].filter(Boolean).join(' ・ '), hit);
   }
 }
 
@@ -2313,12 +2316,12 @@ function showWorkoutCard(stats, highlight) {
   const preview = element('div', '', 'stack');
   if (highlight) {
     const modes = element('div', '', 'card-modes');
-    for (const name of ['全体の記録', '勝負セット']) {
+    for (const name of ['全体', '種目別']) {
       const button = action(name, () => {
         for (const item of modes.children) item.setAttribute('aria-pressed', String(item === button));
-        draw(name === '勝負セット');
+        draw(name === '種目別');
       }, 'pill');
-      button.setAttribute('aria-pressed', String(name === '全体の記録'));
+      button.setAttribute('aria-pressed', String(name === '全体'));
       modes.append(button);
     }
     content.append(modes);
@@ -2377,8 +2380,8 @@ function renderSummary() {
   const highlight = played?.won && {
     title: state.exercises.find(ex => ex.id === focus.id).name + ' ・ ' + (focus.index + 1) + 'セット目',
     score: (focus.personal ? played.actual : '+' + (played.actual - focus.old)) + played.unit,
-    result: focus.personal ? '初めての目標を達成' :
-      '前回 ' + focus.old + played.unit + ' → 今回 ' + played.actual + played.unit
+    result: focus.personal ? '目標 ' + focus.goal + played.unit :
+      focus.old + played.unit + ' → ' + played.actual + played.unit
   };
   if (ids.length) podium.append(action('記録カード', () => showWorkoutCard({
     date: training.date, days: totalDays(state), weekDays: weekStats(state, training.date).days,
@@ -2410,19 +2413,16 @@ function renderSummary() {
     row.append(name, comparisonTable(ex, sets, before));
     if (target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
       const after = line(state, id, localDate(next));
-      const verdict = element('div', '', 'cmp ln2');
-      const coming = element('p', after.value === undefined ? lineText(after, ex) : '次のライン ', 'tot');
-      if (after.value !== undefined) coming.append(element('b', after.value + unit, 'up'));
-      verdict.append(element('p', 'ライン ' + target.value + unit +
-        (cleared ? ' を突破' : ' まで あと' + result.diff), 'lv'), coming);
-      row.append(verdict);
+      const coming = element('p', '次回 ', 'next-target');
+      coming.append(element('b', after.value === undefined ? lineText(after, ex) : after.value + (unit || '回')));
+      row.append(coming);
     }
     view.append(row);
   }
   if (played?.actual === undefined) {
     const banner = element('section', '', 'challenge result-banner' + (breaks ? ' won' : ''));
     banner.append(element('strong', breaks ? 'BREAK!' : ids.length ? 'DONE!' : '今日はここまで'),
-      element('p', breaks ? breaks + '種目で突破' : ids.length ? '通算 ' + totalDays(state) + '日目のトレーニング' : '完了したセットはありません'));
+      element('p', breaks ? breaks + '種目で突破' : ids.length ? session.sets.length + 'セット' : '完了したセットはありません'));
     podium.prepend(banner);
   }
   if (ids.length) {
@@ -2453,6 +2453,82 @@ function renderSummary() {
     view.append(card);
   }
   dock.append(action('ホームへ', returnHome, 'go'));
+}
+
+function weeklyReport(today) {
+  const week = weekStart(today);
+  const withSets = state.sessions.filter(session => session.sets.length && session.date <= today);
+  const weeks = [...new Set([week, ...withSets.map(session => weekStart(session.date))])].sort().reverse();
+  let index = 0;
+  let card;
+  function draw() {
+    const start = weeks[index];
+    const end = new Date(start + 'T12:00:00');
+    end.setDate(end.getDate() + 6);
+    const finish = localDate(end);
+    const sessions = withSets.filter(item => item.date >= start && item.date <= finish)
+      .sort((a, b) => b.date.localeCompare(a.date));
+    const moves = new Map();
+    const parts = {};
+    let sets = 0, gains = 0;
+    for (const item of sessions) {
+      const ids = new Set(item.sets.map(set => set.exerciseId));
+      sets += item.sets.length;
+      for (const id of ids) {
+        const ex = state.exercises.find(ex => ex.id === id);
+        const current = item.sets.filter(set => set.exerciseId === id);
+        parts[ex.part] = (parts[ex.part] ?? 0) + current.length;
+        if (item.light) continue;
+        const before = previousSetsFor(ex, item.date);
+        const { changes } = compareSets(ex, current, before);
+        changes.forEach((gain, i) => {
+          if (!(gain > 0)) return;
+          gains++;
+          if (moves.has(id) && moves.get(id).gain >= gain) return;
+          moves.set(id, { ex, gain, i, date: item.date, set: current[i], old: value(ex, before[i]) });
+        });
+      }
+    }
+    const next = bodyMapCard('map', parts);
+    if (index) next.querySelector('.k').textContent = 'この週の部位（セット数）';
+    const report = element('section', '', 'week-report');
+    const heading = element('div', '', 'report-heading');
+    function arrow(step, name) {
+      const button = action(step > 0 ? '‹' : '›', () => { index += step; draw(); }, 'pill');
+      button.setAttribute('aria-label', name);
+      button.disabled = !weeks[index + step];
+      return button;
+    }
+    heading.append(arrow(1, '前の記録週'), element('b',
+      (index ? start.slice(0, 4) + '年 ' : '今週　') + shortDate(start) + ' – ' + shortDate(finish)),
+      arrow(-1, '次の記録週'));
+    const stats = element('div', '', 'report-stats');
+    for (const [amount, label] of [[new Set(sessions.map(s => s.date)).size, '実施日数'],
+      [sets, 'セット'], [gains, '前回超え']]) {
+      const stat = element('div');
+      stat.append(element('strong', String(amount), 'num'), element('span', label));
+      stats.append(stat);
+    }
+    report.append(heading, stats);
+    if (moves.size) {
+      for (const { ex, gain, i, date, set, old } of moves.values()) {
+        const row = action('', () => openTrend(ex.id), 'pill gain-row');
+        const name = element('div');
+        const unit = ex.type === 'time' ? '秒' : '回';
+        name.append(element('b', ex.name), element('small',
+          shortDate(date) + ' ・ ' + (i + 1) + 'セット目　' + old + ' → ' + value(ex, set) + unit));
+        const badge = element('b', '+' + gain, 'num');
+        badge.append(element('small', unit));
+        row.append(name, badge, element('span', '›'));
+        report.append(row);
+      }
+    }
+    next.prepend(report);
+    if (card) card.replaceWith(next);
+    card = next;
+  }
+  draw();
+  return card;
 }
 
 function renderRecords() {
@@ -2494,8 +2570,7 @@ function renderRecords() {
   if (recordsView === 'exercise') return renderTrend(exercises);
   if (!exercises.length && !state.body.length) {
     const empty = element('div', '', 'empty');
-    empty.append(emptyIllustration(), element('b', 'まだ記録がありません'),
-      element('p', '1回トレーニングすると、ここに種目ごとの伸びが階段で出ます。'));
+    empty.append(emptyIllustration(), element('b', 'まだ記録がありません'));
     view.append(empty);
     if (dates.length) renderCalendar(today, dates);
     return;
@@ -2510,7 +2585,7 @@ function renderRecords() {
     parent.append(column);
   }
 
-  view.append(bodyMapCard('map', weekStats(state, today).partSets));
+  if (exercises.length) view.append(weeklyReport(today));
   renderCalendar(today, dates);
   for (const ex of exercises) {
     const entries = setHistory(state, ex.id);
@@ -2905,8 +2980,7 @@ function recordDay(date, context) {
       sheet.querySelector('h2').textContent = '種目を足す';
       const available = state.exercises.filter(ex => !ex.archived);
       if (!available.length) {
-        content.append(element('p', 'まず一覧から種目を登録してください。登録後、この日にセットを追加できます。', 'dim'),
-          action('一覧から種目を登録', () => {
+        content.append(action('一覧から種目を登録', () => {
             window.addEventListener('popstate', () => showLibrary(false, { onAdded() {
               window.addEventListener('popstate', () => recordDay(date), { once: true });
             } }), { once: true });
@@ -3027,7 +3101,7 @@ function recordRest(date = localDate(new Date())) {
     const button = action(reason, () => {
       if (!saveDailyEntry('skips', { date, reason })) return;
       sheet.close();
-      toast('休むのも練習');
+      toast('休みを記録しました');
       render();
     }, 'rest-reason');
     button.setAttribute('aria-pressed', String(skip?.reason === reason));
@@ -3283,7 +3357,7 @@ function installGuide() {
   icon.src = './icon-192.png';
   icon.alt = '';
   const intro = element('div', '', 'install-intro');
-  intro.append(icon, element('b', '次のトレーニングは、アイコンをタップして開始。'));
+  intro.append(icon, element('b', '筋トレ記録'));
   content.append(intro);
   const ios = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
@@ -3370,7 +3444,6 @@ function renderSettings() {
   file.hidden = true;
   file.addEventListener('change', () => importBackupFile(file));
   backup.append(
-    element('p', '記録をファイルに保存したり、新しい端末に移したりできます。', 'dim'),
     action('書き出し', () => {
       const blob = new Blob([JSON.stringify(state)], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -3909,7 +3982,8 @@ function renderCalendar(today, dates) {
     if (day.date === today) cell.setAttribute('aria-current', 'date');
     grid.append(cell);
   }
-  calendar.append(heading, grid, element('p', '日付をタップして記録・編集' + (weighed.size ? '　● 体重' : ''), 'record-tip'));
+  calendar.append(heading, grid);
+  if (weighed.size) calendar.append(element('p', '● 体重', 'record-tip'));
   view.append(calendar);
   const sessions = state.sessions.filter(session => session.date.startsWith(shown));
   const byPart = new Map();
@@ -4136,8 +4210,7 @@ function renderHistory(dates, exercises) {
       recordFilter, v => { recordFilter = v; historyLimit = 60; }));
   if (historyKind === 'body') tools.append(action('体重の推移を見る', () =>
     go('detail', { id: 'body', from: 'records' }), 'pill'));
-  view.append(tools, element('p', compact || !exercises.length ? '日付をタップで編集' :
-    '種目をタップで前回比較、日付をタップで編集', 'record-tip'));
+  view.append(tools);
   function byDate(items) {
     const result = new Map();
     for (const item of items) {

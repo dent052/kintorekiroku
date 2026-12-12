@@ -319,7 +319,7 @@ test('picker creates an exercise at the end of the home menu and editor cancel c
     ['e2', 'e1', created.id]);
   assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:menu'))),
     { kind: 'custom', exerciseIds: ['e2', 'e1', created.id] });
-  assert.match(await page.textContent('.hello'), /種目を選ぶ/);
+  assert.match(await page.textContent('.hello'), /今日のメニュー/);
   const before = await stored(page);
   const menu = await page.evaluate(() => localStorage.getItem('kintore:menu'));
   await pill(page, '種目を変える').click();
@@ -405,7 +405,7 @@ test('previous short is vermilion; base and up use the small word treatment', as
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1', 'e2', 'e3'] }
   } });
   assert.equal(await page.locator('.ln[data-exercise-id=e1] .carry').count(), 1);
-  assert.match(await page.locator('.ln[data-exercise-id=e1] small').textContent(), /前回 14 ・ あと2/);
+  assert.match(await page.locator('.ln[data-exercise-id=e1] small').textContent(), /前回 14/);
   assert.equal(await page.locator('.ln[data-exercise-id=e2] .word').textContent(), '黒へ');
   assert.equal(await page.locator('.ln[data-exercise-id=e3] .word').textContent(), '初回');
   await pill(page, '種目を変える').click();
@@ -601,12 +601,12 @@ test('home has seven week cells and miniature lines from eight actual first sets
 
 test('first use adds an exercise without creating a session; an empty menu opens the picker', async () => {
   const { page, errors, close } = await open();
-  assert.equal(await page.textContent('.starter-title'), 'どこから始める？');
+  assert.equal(await page.textContent('.welcome-art h1'), '3種目×1セット');
   await press(page, '＋ 新しい種目').click();
   await page.getByLabel('名前', { exact: true }).fill('腕立て伏せ');
   await press(page, '保存').click();
   await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
-  assert.equal(await page.locator('.ln .name').textContent(), '腕立て伏せ初回');
+  assert.equal(await page.locator('.ln .name').textContent(), '腕立て伏せ');
   assert.equal((await stored(page)).sessions.length, 0);
   await page.evaluate(() => localStorage.setItem('kintore:menu',
     JSON.stringify({ kind: 'custom', exerciseIds: [] })));
@@ -632,7 +632,7 @@ test('rest day and body weight are recorded once per day', async () => {
     await sheet(page).getByRole('button', { name: reason, exact: true }).click();
     await page.waitForFunction(() => !window.history.state?.sheet);
   }
-  assert.match(await page.textContent('#toast'), /休むのも練習/);
+  assert.match(await page.textContent('#toast'), /休みを記録しました/);
   await pill(page, '体重を記録').click();
   await sheet(page).getByRole('button', { name: '体重を減らす', exact: true }).click();
   await sheet(page).getByRole('button', { name: '保存', exact: true }).click();
@@ -771,8 +771,8 @@ test('counter starts at the actual previous value, steps, clamps and waits for c
   const plus = press(page, '腕立て伏せ 1回増やす');
   assert.equal(await number.textContent(), String(initial));
   assert.equal(await page.textContent('.slot.goal > .num'), String(target));
-  assert.equal(await page.textContent('.slot.goal b'), '今日のライン');
-  assert.equal(await page.textContent('.hint2'), '数字を押すと直接入力');
+  assert.equal(await page.textContent('.slot.goal b'), '1セット目');
+  assert.equal(await page.locator('.counter .num').getAttribute('aria-label'), '回数');
   assert.equal(await page.locator('.lineon, .counter .over, .sets .cur .over').count(), 0);
   await minus.click();
   assert.equal(await number.textContent(), String(initial - 1));
@@ -1296,7 +1296,7 @@ test('records empty state keeps its explanation while unread posts belong to the
   await page.locator('.seg [data-view=analysis]').click();
   assert.equal(await page.textContent('.h1'), '記録');
   assert.equal(await page.textContent('.empty b'), 'まだ記録がありません');
-  assert.equal(await page.textContent('.empty p'), '1回トレーニングすると、ここに種目ごとの伸びが階段で出ます。');
+  assert.equal(await page.locator('.empty p').count(), 0);
   assert.equal(await page.locator('.rec, .heat, .stat, .see .pill').count(), 0);
   await page.evaluate(() => localStorage.setItem('kintore:posts', JSON.stringify([
     { id: 'unread', at: '2099-01-01', kind: 'finding', text: '新しい発見' }
@@ -1651,7 +1651,7 @@ test('up suggests the next band without changing the load and compares completed
     assert.equal(clearCount(saved, 'e2'), before);
     assert.equal(feed(saved, localDate(new Date())).some(item => item.kind === 'clear'), false);
     await press(page, '休憩を終える').click();
-    assert.equal(await page.locator('.slot b').textContent(), '2セット目の目標');
+    assert.equal(await page.locator('.slot b').textContent(), '2セット目');
     assert.equal(await page.locator('.slot > .num').textContent(), '13');
     assert.equal(await page.locator('.slot small').textContent(), '合計突破まで ' + (13 - diff) + '回');
     await leaveTraining(page);
@@ -2143,7 +2143,7 @@ test('summary shows each exercise and its actual previous sets, PR badges and fi
   assert.equal(await rows.count(), 2);
   assert.equal(await rows.nth(0).locator('.n').textContent(), '腕立て伏せ自己ベスト突破');
   assert.equal(await rows.nth(0).locator('tr').nth(1).locator('td').last().textContent(), '200');
-  assert.equal(await rows.nth(0).locator('.lv').count(), 1);
+  assert.equal(await rows.nth(0).locator('.next-target').count(), 1);
   assert.equal(await rows.nth(0).locator('td').first().textContent(), '200');
   const previous = data.sessions.at(-1).sets.filter(set => set.exerciseId === 'e1').map(set => set.reps).join(' ・ ');
   assert.equal(await rows.nth(0).locator('tr').last().locator('td').allTextContents().then(v => v.slice(0,-1).join(' ・ ')), previous);
@@ -2173,7 +2173,7 @@ test('summary compares totals only when the set count and the load match the pre
     const row = page.locator('.sumrow');
     assert.equal(await row.locator('tr').nth(1).locator('td').allTextContents().then(v => v.slice(0,count).join(' ・ ')), count === 3 ? '11 ・ 8 ・ 6' : '11');
     assert.equal(await row.locator('.compare-head strong').textContent(), count === 3 ? '＋1回' : 'セット数変更');
-    assert.equal(await row.locator('.lv').textContent(), 'ライン 11 を突破');
+    assert.match(await row.locator('.next-target').textContent(), /^次回 [0-9]+回$/);
     assert.equal(await row.locator('.stamp').textContent(), '突破');
     assert.deepEqual(errors, []);
     await close();
@@ -2522,8 +2522,8 @@ test('old data without messages renders every tab and the empty coach compose ba
     await tab(page, name).click();
     assert.equal(await page.getAttribute('.app', 'data-mode'), mode);
     if (mode === 'coach') {
-      assert.equal(await page.locator('.empty b').textContent(), '振り返りメモ');
-      assert.doesNotMatch(await page.locator('.empty p').textContent(), /返事/);
+      assert.equal(await page.locator('.insight').count(), 1);
+      assert.doesNotMatch(await page.locator('.see').textContent(), /返事/);
       assert.equal(await page.locator('.press.compose textarea').count(), 1);
       assert.ok(await press(page, '保存').isDisabled());
       assert.equal(await page.locator('.tl, .note, .tabs .badge').count(), 0);
@@ -3121,7 +3121,7 @@ test('BREAK celebrates the line alongside a personal best, then set and total ga
     const fx = page.locator('.shoutfx');
     assert.equal(await fx.locator('svg').getAttribute('aria-label'), 'BREAK!');
     assert.equal(await fx.getAttribute('data-level'), String(i + 1));
-    assert.match(await fx.textContent(), [/ライン突破.*自己ベスト/, /2セット目より ＋1回/, /合計 30回（＋2回）/][i]);
+    assert.match(await fx.textContent(), [/ライン突破.*自己ベスト/, /SET 02.*＋1回/, /合計 30回（＋2回）/][i]);
     await press(page, '休憩を終える').click();
     assert.equal(await fx.count(), 0);
   }
@@ -3509,7 +3509,7 @@ test('BREAK preview is optional, supports reduced motion and never writes a samp
   assert.equal(await fx.getAttribute('data-level'), '3');
   assert.equal(await fx.locator('canvas').isVisible(), false);
   assert.match(await fx.textContent(), /サンプル/);
-  await fx.getByText('タップで閉じる').click();
+  await fx.getByRole('button', { name: '閉じる', exact: true }).click();
   assert.equal(await fx.count(), 0);
   assert.equal(await stored(page), null);
   await settings(page);

@@ -54,12 +54,13 @@ export function burst(index, final, msg, badge, hit = false) {
   fx.dataset.level = level;
   if (hit) fx.classList.add('victory');
   fx.querySelector('label').textContent =
-    hit ? '★ 勝負セット達成 ★' : final && index > 1 ? 'FINAL SET' : 'SET ' + String(index).padStart(2, '0');
+    (hit ? '★ ' : '') + (final && index > 1 ? 'FINAL SET' : 'SET ' + String(index).padStart(2, '0'));
   fx.querySelector('p').textContent = msg;
   fx.querySelector('b').textContent = badge;
   const skip = document.createElement('button');
   skip.type = 'button';
-  skip.textContent = 'タップで閉じる';
+  skip.textContent = '×';
+  skip.setAttribute('aria-label', '閉じる');
   skip.className = 'dismiss-break';
   fx.append(skip);
   fx.addEventListener('click', closeFx);
