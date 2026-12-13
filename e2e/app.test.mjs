@@ -1784,7 +1784,8 @@ test('reload restores exercise, unfinished input, completed sets, notes and the 
   await leaveTraining(page);
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:training')), null);
   await page.reload();
-  assert.equal(await press(page, '続きから').count(), 0);
+  assert.equal(await page.locator('.resume-card').count(), 0);
+  assert.equal(await page.locator('.day-score').count(), 1);
   assert.deepEqual(errors, []);
   await close();
 });
@@ -2218,7 +2219,8 @@ test('top finish counts remaining work from every exercise and saves only comple
     assert.deepEqual((await stored(page)).sessions, before.sessions);
     assert.equal((await stored(page)).sessions.at(-1).sets.length, 1);
     await backTo(page, 'today');
-    assert.equal(await press(page, '続きから').count(), 0);
+    assert.equal(await page.evaluate(() => localStorage.getItem('kintore:training')), null);
+    assert.equal(await page.locator('.day-score').count(), 1);
     assert.deepEqual(errors, []);
     await close();
   }
@@ -2305,16 +2307,16 @@ test('instant PR requires more than the same-load maximum and shares the BREAK a
     assert.equal(await page.locator('.verdict b').textContent(),
       best ? '自己ベスト' : bandId === 'k' ? '新しい負荷' : '突破');
     assert.equal(await page.locator('.shoutfx').count(), bandId === 'k' ? 0 : 1);
+    if (best) {
+      assert.equal(await page.locator('.verdict > .num').textContent(), '19');
+      assert.equal(await page.locator('.verdict small').textContent(), 'これまで 18回 ・ ライン突破');
+      assert.deepEqual(await page.evaluate(() => window.vibrations), [[80, 60, 160]]);
+    }
     if (bandId === 'r') {
       assert.equal(await page.locator('.shoutfx svg').getAttribute('aria-label'), 'BREAK!');
       assert.equal((await page.locator('.shoutfx b').textContent()).includes('自己ベスト'), best);
       await page.clock.runFor(2200);
       assert.equal(await page.locator('.shoutfx').count(), 0);
-    }
-    if (best) {
-      assert.equal(await page.locator('.verdict > .num').textContent(), '19');
-      assert.equal(await page.locator('.verdict small').textContent(), 'これまで 18回 ・ ライン突破');
-      assert.deepEqual(await page.evaluate(() => window.vibrations), [[80, 60, 160]]);
     }
     assert.equal((await stored(page)).sessions.at(-1).sets[0].reps, reps);
     assert.deepEqual(errors, []);
@@ -2829,7 +2831,7 @@ test('coach avatars use the app icon while own messages keep the original avatar
   await close();
 });
 
-test('empty coach and records show decorative line art without a weekly map', async () => {
+test('empty coach gives a first workout tip and empty records show line art without a weekly map', async () => {
   const data = fixture();
   data.sessions = [];
   data.body = [];
@@ -2837,13 +2839,18 @@ test('empty coach and records show decorative line art without a weekly map', as
   const { page, errors, close } = await open({ data });
   for (const name of ['記録', 'コーチ']) {
     await tab(page, name).click();
-    const illustration = page.locator('.empty > .illo');
-    assert.equal(await illustration.getAttribute('aria-hidden'), 'true');
-    assert.equal(await illustration.locator('svg').getAttribute('viewBox'), '0 0 150 110');
-    assert.equal(await illustration.locator('path').count(), name === 'コーチ' ? 5 : 4);
-    assert.equal(await illustration.locator('path[stroke="#D03C22"]').count(), 2);
-    assert.equal(await illustration.locator('svg').evaluate(node => getComputedStyle(node).stroke),
-      'rgb(28, 43, 75)');
+    if (name === 'コーチ') {
+      assert.match(await page.locator('.insight').innerText(), /同じフォーム/);
+      assert.equal(await page.locator('.adopt-goal').count(), 0);
+    } else {
+      const illustration = page.locator('.empty > .illo');
+      assert.equal(await illustration.getAttribute('aria-hidden'), 'true');
+      assert.equal(await illustration.locator('svg').getAttribute('viewBox'), '0 0 150 110');
+      assert.equal(await illustration.locator('path').count(), 4);
+      assert.equal(await illustration.locator('path[stroke="#D03C22"]').count(), 2);
+      assert.equal(await illustration.locator('svg').evaluate(node => getComputedStyle(node).stroke),
+        'rgb(28, 43, 75)');
+    }
     assert.equal(await page.locator('.bm-card').count(), 0);
     for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
       await page.setViewportSize(size);
@@ -3126,7 +3133,7 @@ test('BREAK celebrates the line alongside a personal best, then set and total ga
     const fx = page.locator('.shoutfx');
     assert.equal(await fx.locator('svg').getAttribute('aria-label'), 'BREAK!');
     assert.equal(await fx.getAttribute('data-level'), String(i + 1));
-    assert.match(await fx.textContent(), [/ライン突破.*自己ベスト/, /SET 02.*＋1回/, /合計 30回（＋2回）/][i]);
+    assert.match(await fx.textContent(), [/ライン突破.*自己ベスト/, /SET 02.*＋1回/s, /合計 30回（＋2回）/][i]);
     await press(page, '休憩を終える').click();
     assert.equal(await fx.count(), 0);
   }

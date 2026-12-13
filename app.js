@@ -4546,9 +4546,9 @@ function bodyMapCard(parts, sessions) {
   map.append(bodyFigure('map', 'front', parts), bodyFigure('map', 'back', parts));
   const legend = element('div', '', 'lg');
   const order = ['胸', '背中', '脚', '肩', '腕', '体幹'];
-  if (parts['全身']) order.push('全身');
   order.sort((a, b) => (parts[b] ?? 0) - (parts[a] ?? 0));
-  const max = parts[order[0]] || 1;
+  if (parts['全身']) order.push('全身');
+  const max = Math.max(1, parts[order[0]] ?? 0, parts['全身'] ?? 0);
   function open(part) {
     const { sheet, content } = homeSheet(part + ' ・ ' + (parts[part] ?? 0) + 'セット');
     const totals = new Map();
