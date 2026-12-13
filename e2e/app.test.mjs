@@ -568,7 +568,7 @@ test('home quick actions open their sheets and light start uses one set per exer
   await close();
 });
 
-test('home has seven week cells and miniature lines from eight actual first sets at the current load', async () => {
+test('home shows seven week cells and today’s completed sets', async () => {
   const data = fixture();
   const today = localDate(new Date());
   data.sessions.push({ id: 'today', date: today, light: true, note: '', sets: [{ exerciseId: 'e1', reps: 10 }] });
@@ -582,6 +582,15 @@ test('home has seven week cells and miniature lines from eight actual first sets
     done: data.sessions.some(session => session.date === date && session.sets.length > 0),
     today: date === today
   })));
+  assert.match(await page.locator('.day-score').innerText(), /腕立て伏せ[\s\S]*10/);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('home draws miniature lines from eight actual first sets at the current load', async () => {
+  const data = fixture();
+  const today = localDate(new Date());
+  const { page, errors, close } = await open({ data });
   for (const id of menuExercises(data, { kind: 'same' }, today)) {
     const entries = setHistory(data, id);
     const points = entries.filter(point => point.load === entries.at(-1).load).slice(-8);
@@ -1037,7 +1046,9 @@ test('complete immediately saves, shows first-set verdict and rest bar, then sum
   await press(page, 'ホームへ').click();
   await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:training')), null);
-  await press(page, '始める').click();
+  await press(page, '続きから').click();
+  assert.equal(await page.locator('.exname').innerText(), 'バンドロウ');
+  await press(page, '◀ 前').click();
   assert.equal(await page.locator('.press .counter').count(), 0);
   assert.equal(await page.locator('.jump-next').count(), 1);
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 5);
