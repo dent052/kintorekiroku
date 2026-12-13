@@ -607,47 +607,76 @@ const coachLabels = { reply: '返信', nudge: '今夜のメニュー', weekly: '
 function workoutInsight(today) {
   const latest = state.sessions.reduce((last, item) =>
     item.sets.length && item.date <= today && (!last || item.date >= last.date) ? item : last, null);
-  if (!latest) return;
   const card = element('section', '', 'insight');
+  const heading = element('div', '', 'coach-byline');
+  heading.append(coachAvatar(), element('b', '記録からのアドバイス'));
+  card.append(heading);
+  if (!latest) {
+    card.append(element('p', '初めは、あと少しできそうなところで切り上げよう。次も同じフォームでできる回数がわかれば、そこから伸びを追えるよ。'));
+    view.append(card);
+    return;
+  }
+  heading.append(element('small', shortDate(latest.date)));
+  const choices = element('div', '', 'coach-choices');
+  const body = element('div', '', 'coach-body');
   const ids = [...new Set(latest.sets.map(set => set.exerciseId))];
-  card.append(element('p', shortDate(latest.date) + ' の振り返り　' + ids.length + '種目 ・ ' +
-    latest.sets.length + 'セット', 'insight-date'));
-  let highlight;
-  if (!latest.light) {
-    for (const id of ids) {
-      const ex = state.exercises.find(item => item.id === id);
-      const sets = latest.sets.filter(set => set.exerciseId === id);
-      const before = previousSetsFor(ex, latest.date);
-      const { changes } = compareSets(ex, sets, before);
-      const index = changes.findIndex((n, i) => i > 0 && n > 0);
-      const i = index >= 0 ? index : 0;
-      if (!(changes[i] > 0)) continue;
-      highlight = { ex, i, gain: changes[i], set: sets[i], previous: before[i] };
-      if (i > 0) break;
-    }
-  }
-  if (highlight) {
-    const { ex, i, gain, set, previous } = highlight;
+  const goals = latest.date < today && training?.date !== today && !lightToday()
+    ? challengeOptions(activeMenuExercises(today), today) : [];
+  const items = ids.map(id => {
+    const ex = state.exercises.find(item => item.id === id);
+    const sets = latest.sets.filter(set => set.exerciseId === id);
+    const before = previousSetsFor(ex, latest.date);
+    const { changes } = compareSets(ex, sets, before);
+    return { ex, sets, before, changes };
+  });
+  function select(item) {
+    const { ex, sets, before, changes } = item;
+    [...choices.children].forEach((button, index) => button.setAttribute('aria-pressed', String(items[index] === item)));
     const unit = ex.type === 'time' ? '秒' : '回';
-    const load = loadText(ex, set);
-    card.append(element('h2', ex.name + (load ? ' ・ ' + load : '')),
-      element('strong', (i + 1) + 'セット目　' + signed(gain) + unit),
-      element('p', '前回 ' + value(ex, previous) + unit + ' → 今回 ' + value(ex, set) + unit),
-      action('この種目の推移を見る ›', () => go('detail', { id: ex.id, from: 'coach' }), 'pill'));
-  } else {
-    const counts = new Map();
-    for (const set of latest.sets) {
-      const part = state.exercises.find(item => item.id === set.exerciseId).part;
-      counts.set(part, (counts.get(part) ?? 0) + 1);
-    }
-    const parts = element('div', '', 'insight-parts');
-    for (const [part, n] of counts) {
-      const tile = element('div');
-      tile.append(element('span', part), element('b', String(n), 'num'), element('small', 'セット'));
-      parts.append(tile);
-    }
-    card.append(parts);
+    const later = changes.findIndex((gain, i) => i > 0 && gain > 0);
+    const gain = later >= 0 ? later : changes.findIndex(n => n > 0);
+    const loss = changes.findIndex(n => n < 0);
+    const i = latest.light ? 0 : gain >= 0 ? gain : loss >= 0 ? loss : changes[1] === 0 ? 1 : 0;
+    const n = value(ex, sets[i]);
+    const delta = changes[i];
+    const load = loadText(ex, sets[i]);
+    const position = (i + 1) + 'セット目';
+    const result = position + '　' + (latest.light || delta == null || !delta ? n : signed(delta)) + unit;
+    const goal = goals.find(g => g.id === ex.id && g.index === i);
+    const next = goal?.goal ?? n + 1;
+    let advice;
+    let offer = false;
+    if (latest.light) {
+      advice = '軽めの日も記録できたね。次は最初のセットで調子を見て、重く感じたら前回と同じくらいで切り上げよう。';
+    } else if (delta == null) {
+      advice = (before[i] ? '負荷が変わったね。' : '次に比べる目安ができたね。') +
+        '次も同じ条件で' + n + unit + '、最後までフォームを保てるか試してみよう。';
+    } else if (delta < 0) {
+      advice = '前回は' + value(ex, before[i]) + unit + '。' + (i ? '次はこのセットの前に休憩を15秒延ばしてみよう。' : '次は少し軽めに始めてみよう。') +
+        'フォームが崩れそうなら、そこで止めてOK。';
+    } else if (delta > 0) {
+      advice = '前回の' + value(ex, before[i]) + unit + 'から' + n + unit + 'に伸びたね。' +
+        (i ? '次も序盤に飛ばしすぎず、このセットで' : '次は同じフォームでもう一度') + n + unit + 'を狙おう。';
+    } else if (next <= (ex.type === 'time' ? 600 : 200)) {
+      advice = '前回と同じ' + n + unit + '。' + (i ? '1セット目はそのままで、次はここだけ' : '次は余裕があれば') +
+        next + unit + 'を狙ってみよう。';
+      offer = !!goal;
+    } else advice = '前回と同じ記録だね。次も一定のペースで、最後までフォームを保とう。';
+    body.replaceChildren(element('h2', ex.name + (load ? ' ・ ' + load : '')),
+      element('strong', result), element('p', advice));
+    if (offer) body.append(action(next + unit + 'を目標にする', () => {
+      focusPick = goal;
+      returnHome();
+    }, 'pill adopt-goal'));
+    body.append(action('推移を見る ›', () => go('detail', { id: ex.id, from: 'coach' }), 'pill trend-link'));
   }
+  if (items.length > 1) {
+    for (const item of items) choices.append(action(item.ex.name, () => select(item), 'pill'));
+    card.append(choices);
+  }
+  card.append(body);
+  select(items.find(item => item.changes.some((gain, i) => i > 0 && gain > 0)) ??
+    items.find(item => item.changes.some(gain => gain > 0)) ?? items[0]);
   view.append(card);
 }
 
@@ -659,7 +688,12 @@ function renderCoach() {
   const connected = configured();
   const waiting = connected && coachWaitingNote(timeline, now);
   view.append(element('h1', 'コーチ', 'h1'));
-  if (!connected && !posts.length) workoutInsight(localDate(now));
+  const today = localDate(now);
+  const lastPost = posts[0]?.at.slice(0, 10) ?? '';
+  if ((!connected && !posts.length) ||
+      (!unread.size && state.sessions.some(s => s.sets.length && s.date > lastPost && s.date <= today))) {
+    workoutInsight(today);
+  }
   if (!timeline.length) {
     if (!view.querySelector('.insight')) {
       const empty = element('div', '', 'empty');

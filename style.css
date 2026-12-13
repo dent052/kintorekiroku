@@ -757,16 +757,10 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 
 .insight{background:var(--ai);color:white;border-radius:22px;margin:18px 0;padding:20px;overflow-wrap:anywhere}
 .insight h2{font-weight:900;font-size:20px;line-height:1.35;margin-top:18px}
-.insight .insight-date{font-size:13px;color:#c3d3f0}
 .insight strong{display:block;color:#ff8765;margin:4px 0 8px;font-size:21px;font-weight:900}
-.insight p{font-size:14px}
 .insight .pill{color:white;border-color:#839bbc;margin-top:18px;min-height:44px;font-size:13px}
 .compose textarea{min-width:0;width:100%}
 
-.insight-parts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:14px 0}
-.insight-parts>div{background:#2b4069;border-radius:12px;text-align:center;padding:10px 2px;font-weight:700;font-size:13px}
-.insight-parts .num{display:block;color:#ff896e;font-size:38px;padding:4px 0}
-.insight-parts small{color:#d5dff5}
 .app[data-mode=settings] .see{padding-inline:16px;gap:14px}
 .app[data-mode=settings] h1{font:900 30px/1.2 var(--ja);padding-left:4px}
 .settings-section{background:#26385d;border:1px solid #364b72;padding:14px 16px;border-radius:20px;gap:6px}
@@ -1143,3 +1137,13 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .sequence span+span::before{content:'→';font:500 14px var(--ja);color:#8497bc;margin-right:5px}
 .sequence span:first-child,.jl[aria-current] .order-id{color:#ff9d76}
 .order-id{text-align:center}
+.coach-byline,.coach-choices{display:flex;align-items:center;gap:8px}
+.coach-byline{font-size:14px}
+.coach-byline small{margin-left:auto;color:#c3d3f0;font-size:13px}
+.coach-byline .av{width:32px;height:32px}
+.coach-choices{flex-wrap:wrap;gap:6px;margin-top:16px}
+.coach-choices .pill{margin:0;padding:0 10px;font-size:12px;max-width:100%;white-space:normal}
+.coach-choices [aria-pressed=true]{background:white;color:var(--ai);border-color:white}
+.insight p{font-size:16px;line-height:1.8;margin-top:12px}
+.insight .adopt-goal{color:var(--ai);background:#ffab82;border-color:transparent;margin-right:8px}
+.coach-body .trend-link{display:inline-flex;vertical-align:middle;align-items:center}.coach-body .adopt-goal{vertical-align:middle}

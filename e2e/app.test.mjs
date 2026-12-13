@@ -3332,7 +3332,7 @@ test('offline coach celebrates a later set gain and keeps reflections out of the
   const { page, errors, close } = await open({ data });
   await tab(page, 'コーチ').click();
   assert.match(await page.locator('.insight').textContent(), /腕立て伏せ2セット目.*＋6回/);
-  await page.locator('.insight button').click();
+  await page.locator('.insight .trend-link').click();
   await page.getByText('‹ コーチ', { exact: true }).click();
   await page.getByLabel('振り返りを書く').fill('次もこのフォームで');
   await press(page, '保存').click();
