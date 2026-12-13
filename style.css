@@ -1136,3 +1136,10 @@ dialog.stopwatch{text-align:center;max-height:100dvh;height:100dvh;border-radius
 .score-values small{margin-left:-6px}
 .lines .ln.tap.icon.pending-row{grid-template-columns:34px minmax(0,1fr) auto 10px;min-height:66px}
 .post-launch .suggest::before{content:none}
+.circuit-mark{color:var(--shu);font-size:12px;white-space:nowrap}
+.sequence{display:flex;align-items:center;justify-content:center;gap:5px;padding:14px 0}
+.sequence:empty{display:none}
+.sequence span,.order-id{font:700 20px var(--num);color:#c4d1ec}
+.sequence span+span::before{content:'→';font:500 14px var(--ja);color:#8497bc;margin-right:5px}
+.sequence span:first-child,.jl[aria-current] .order-id{color:#ff9d76}
+.order-id{text-align:center}

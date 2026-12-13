@@ -1685,6 +1685,7 @@ function trainingTop() {
   });
   progress.append(dots, element('span', (training.index + 1) + ' / ' + training.entries.length, 'k'));
   progress.setAttribute('aria-label', '今日の種目 ' + (training.index + 1) + ' / ' + training.entries.length);
+  if (training.circuit) progress.append(element('b', '↻ サーキット', 'circuit-mark'));
   top.append(progress, action('終了', requestFinishWorkout, 'end'));
   return top;
 }
@@ -2375,8 +2376,13 @@ function completeSet() {
   }
   clearInterval(restInterval);
   const duration = state.settings.restSec * 1000;
+  const rotate = training.circuit ? nextUnfinished() : -1;
+  if (rotate >= 0) {
+    training.index = rotate;
+    verdict = null;
+  }
   rest = { end: Date.now() + duration, duration, verdict, verdictUntil: Date.now() + 2500,
-    large: !!training.largeRest && !final };
+    large: !!training.largeRest && (!final || rotate >= 0) };
   justCompleted = true;
   render();
   justCompleted = false;
@@ -2461,6 +2467,10 @@ function trainingMore() {
   content.append(label, coach);
 }
 
+function orderLabel(index) {
+  return training.entries.length <= 26 ? String.fromCharCode(65 + index) : String(index + 1);
+}
+
 function exerciseProgress(sheet, content, unfinishedOnly = false) {
   training.entries.forEach((entry, index) => {
     const count = completedSets(entry);
@@ -2479,7 +2489,8 @@ function exerciseProgress(sheet, content, unfinishedOnly = false) {
     const bar = element('i');
     bar.style.setProperty('--done', Math.min(100, count / entry.goal * 100) + '%');
     name.append(bar);
-    row.append(partBadge(ex.part), name, element('span', count + ' / ' + entry.goal, 'c'));
+    const icon = content.querySelector('.sequence') ? element('b', orderLabel(index), 'order-id') : partBadge(ex.part);
+    row.append(icon, name, element('span', count + ' / ' + entry.goal, 'c'));
     content.append(row);
   });
 }
@@ -2487,6 +2498,42 @@ function exerciseProgress(sheet, content, unfinishedOnly = false) {
 function trainingExercises() {
   dismissVerdict();
   const { sheet, content } = homeSheet('今日の種目');
+  if (training.entries.length > 1) {
+    const modes = element('div', '', 'card-modes circuit-modes');
+    const sequence = element('div', '', 'sequence');
+    function showOrder() {
+      sequence.replaceChildren();
+      for (const button of modes.children) {
+        button.setAttribute('aria-pressed', String((button === modes.lastChild) === !!training.circuit));
+      }
+      const order = training.entries.map((entry, i) => ({
+        label: orderLabel(i), left: Math.max(0, entry.goal - completedSets(entry))
+      }));
+      order.push(...order.splice(0, training.index));
+      let n = 0;
+      while (n < 6 && order.some(item => item.left)) {
+        for (const item of order) {
+          while (item.left && n < 6) {
+            sequence.append(element('span', item.label));
+            item.left--;
+            n++;
+            if (training.circuit) break;
+          }
+        }
+      }
+      if (order.some(item => item.left)) sequence.append(element('i', '…'));
+    }
+    for (const circuit of [false, true]) {
+      modes.append(action(circuit ? 'サーキット' : '種目ごと', () => {
+        training.circuit = circuit;
+        saveTraining();
+        showOrder();
+        renderTrainPaper();
+      }, 'pill'));
+    }
+    showOrder();
+    content.append(modes, sequence);
+  }
   exerciseProgress(sheet, content);
   content.append(action('＋ 種目を足す', () => {
     content.replaceChildren();
