@@ -939,21 +939,70 @@ export function swapCandidates(data, exerciseId, options = {}) {
     .sort((a, b) => preferenceRank(a) - preferenceRank(b));
 }
 
-function provisionalPlan(data) {
-  const { daysPerWeek = 3, priorityParts = [] } = data.settings.coach ?? {};
-  const exercises = data.exercises.filter(ex => !ex.archived)
-    .map(ex => ({ exerciseId: ex.id, sets: 3 }));
-  const weeklySets = Object.fromEntries(data.exercises.map(ex =>
-    [ex.part, 3 * (priorityParts.includes(ex.part) ? daysPerWeek : 1)]));
-  return { priority: priorityParts, phase: { weeklySets }, exercises };
+function partRank(part, counts, goal, priority) {
+  const done = counts[part] ?? 0;
+  const rank = priority.indexOf(part);
+  return {
+    reached: goal != null && done >= goal,
+    priority: rank < 0 ? Infinity : rank, ratio: goal ? done / goal : done
+  };
 }
 
-function planCandidates(data, items, exclusions, counts, plan) {
+function compareParts(a, b) {
+  return a.reached - b.reached || a.priority - b.priority || a.ratio - b.ratio;
+}
+
+function provisionalGroups(data, today, exclusions, counts, plan) {
+  const { daysPerWeek = 3, priorityParts = [] } = data.settings.coach ?? {};
+  const last = new Map(), lastPart = new Map();
+  for (const { date, sets } of data.sessions) {
+    if (date > today) continue;
+    for (const { exerciseId } of sets) {
+      if (date > (last.get(exerciseId) ?? '')) last.set(exerciseId, date);
+    }
+  }
+
+  const groups = new Map(), advanced = new Set();
+  for (const ex of data.exercises) {
+    const date = last.get(ex.id) ?? '';
+    if (date > (lastPart.get(ex.part) ?? '')) lastPart.set(ex.part, date);
+    if (!ex.archived && ex.nextId && ex.nextId !== ex.id) advanced.add(ex.nextId);
+    if (!availableExercise(ex, exclusions) || (ex.type === 'band' && !data.bands.length)) continue;
+    if (!groups.has(ex.part)) groups.set(ex.part, []);
+    groups.get(ex.part).push(ex);
+  }
+
+  function compareMoves(a, b) {
+    const aDate = last.get(a.id) ?? '', bDate = last.get(b.id) ?? '';
+    return preferenceRank(a) - preferenceRank(b) || bDate.localeCompare(aDate) ||
+      (aDate ? 0 : advanced.has(a.id) - advanced.has(b.id));
+  }
+  // 有効な計画の別メニューを補う場合は、その計画の週間目標と優先順位を使う。
+  const ranked = [];
+  for (const [part, moves] of groups) {
+    const goal = plan ? plan.phase.weeklySets[part] : 3 * (priorityParts.includes(part) ? daysPerWeek : 1);
+    if (goal === 0) continue;
+    ranked.push({ ...partRank(part, counts, goal, plan?.priority ?? priorityParts),
+      last: lastPart.get(part) ?? '', moves: moves.sort(compareMoves) });
+  }
+  ranked.sort((a, b) => compareParts(a, b) || a.last.localeCompare(b.last));
+  // 双方に同じ名前しかない場合だけ、順位の低い部位を候補枠から外す。
+  const singleNames = new Set();
+  return ranked.map(g => g.moves).filter(moves => {
+    const name = moves[0].name.trim();
+    if (moves.some(move => move.name.trim() !== name)) return true;
+    if (singleNames.has(name)) return false;
+    singleNames.add(name);
+    return true;
+  });
+}
+
+function planCandidates(data, plan, exclusions, counts) {
   const byId = new Map(data.exercises.map(ex => [ex.id, ex]));
   const ids = new Set(), names = new Set();
   const candidates = [];
   const slots = new Map();
-  for (const item of items) {
+  for (const item of plan.exercises) {
     const ex = resolvePlanExercise(data, item);
     if (!ex || exclusions.avoidParts.includes(ex.part) || ids.has(ex.exerciseId) || names.has(ex.name.trim())) continue;
     if (ex.type === 'band' && item.bandId != null && !data.bands.some(b => b.id === item.bandId)) continue;
@@ -961,12 +1010,7 @@ function planCandidates(data, items, exclusions, counts, plan) {
     if (goal === 0) continue;
     ids.add(ex.exerciseId);
     names.add(ex.name.trim());
-    const done = counts[ex.part] ?? 0;
-    const rank = plan.priority.indexOf(ex.part);
-    const slot = {
-      ex, item, reached: goal != null && done >= goal,
-      priority: rank < 0 ? Infinity : rank, ratio: goal ? done / goal : done
-    };
+    const slot = { ex, item, ...partRank(ex.part, counts, goal, plan.priority) };
     if (!slots.has(ex.part)) slots.set(ex.part, []);
     slots.get(ex.part).push(slot);
     candidates.push(slot);
@@ -987,8 +1031,7 @@ function planCandidates(data, items, exclusions, counts, plan) {
     const ordered = eligible.map(({ ex, item }) => ({ ex, item }));
     group.forEach((slot, i) => Object.assign(slot, ordered[i] ?? { ex: null }));
   }
-  return candidates.filter(c => c.ex).sort((a, b) => a.reached - b.reached ||
-    a.priority - b.priority || a.ratio - b.ratio);
+  return candidates.filter(c => c.ex).sort(compareParts);
 }
 
 function dailyPrescription(data, { ex, item }, today) {
@@ -1055,6 +1098,58 @@ export function fitDailyPlan(items, variant, settings, completed = []) {
   return { exercises, estimatedMinutes: Math.ceil(seconds / 60) };
 }
 
+function dailyItem(data, candidate, today, variant) {
+  const { ex, item } = candidate;
+  const { load, targetAt } = dailyPrescription(data, candidate, today);
+  // 最短でも1セット1分。外部計画の巨大なセット数を配列に展開しない。
+  const sets = Math.min(item.sets, variant === 'short' ? 2 : data.settings.coach?.minutes ?? 30);
+  return { ...ex, sets, load, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
+}
+
+function fitProvisional(data, [first = [], second = []], today, variant) {
+  function prescribe(move) {
+    const item = { exerciseId: move.id, sets: 3 };
+    return dailyItem(data, { ex: resolvePlanExercise(data, item), item }, today, variant);
+  }
+  // 先の部位のセットと休憩を含め、1セットでも入った時点でその部位を確定する。
+  function firstFit(moves, before = [], after = []) {
+    const usedName = (before[0] ?? after[0])?.name.trim();
+    for (const move of moves) {
+      if (move.name.trim() === usedName) continue;
+      const items = [...before, prescribe(move), ...after];
+      const result = fitDailyPlan(items, variant, data.settings);
+      if (result.exercises.length === items.length) return result;
+    }
+  }
+  const one = firstFit(first) ?? fitDailyPlan([], variant, data.settings);
+  const both = firstFit(second, one.exercises);
+  if (both) return both;
+  // 後の部位が同名種目しか使えない場合、先の部位を替えて両方入るときだけ採用する。
+  const duplicate = second.find(move => move.name.trim() === one.exercises[0]?.name.trim());
+  return duplicate ? firstFit(first, [], [prescribe(duplicate)]) ?? one : one;
+}
+
+function fitMenu(data, plan, today, variant, exclusions, counts) {
+  if (!plan) {
+    const groups = provisionalGroups(data, today, exclusions, counts);
+    return fitProvisional(data, variant === 'alt' ? groups.slice(2, 4) : groups.slice(0, 2), today, variant);
+  }
+  const candidates = planCandidates(data, plan, exclusions, counts);
+  const parts = [...new Set(candidates.map(c => c.ex.part))];
+  const chosenParts = variant === 'alt' ? parts.slice(2, 4) : parts.slice(0, 2);
+  if (variant === 'alt' && !chosenParts.length) {
+    const excluded = { ...exclusions, avoidParts: [...exclusions.avoidParts, ...parts] };
+    const groups = provisionalGroups(data, today, excluded, counts, plan);
+    return fitProvisional(data, groups.slice(0, 2), today, variant);
+  }
+  // 同じ部位の2種目目より、もう一方の部位の1種目目を先にする。
+  const selected = candidates.filter(c => chosenParts.includes(c.ex.part));
+  const first = chosenParts.map(part => selected.find(c => c.ex.part === part));
+  const ordered = [...new Set([...first, ...selected])];
+  if (variant === 'short') ordered.splice(2);
+  return fitDailyPlan(ordered.map(c => dailyItem(data, c, today, variant)), variant, data.settings);
+}
+
 // 表示・記録開始・終了判定でこの結果を共有し、記録中に再計算しない。
 export function buildDailyPlan(data, remotePlan, today, options = {}) {
   const variant = variants.includes(options.variant) ? options.variant : 'standard';
@@ -1064,35 +1159,9 @@ export function buildDailyPlan(data, remotePlan, today, options = {}) {
   const counts = weeklyPartSets(data, today, { weekStartsMonday: options.weekStartsMonday });
   const phase = phaseProgress(remotePlan, today);
   const active = phase?.status === 'active';
-  const plan = active ? remotePlan : provisionalPlan(data);
+  const plan = active ? remotePlan : null;
   const status = active ? 'ready' : phase?.status ?? 'waiting';
-  const candidates = planCandidates(data, plan.exercises, { avoidParts, jointExercises }, counts, plan);
-  const standardParts = [...new Set(candidates.map(c => c.ex.part))].slice(0, 2);
-  let selected = candidates.filter(c => standardParts.includes(c.ex.part));
-  if (variant === 'alt') {
-    selected = candidates.filter(c => !standardParts.includes(c.ex.part));
-    if (!selected.length && active) {
-      selected = planCandidates(data, provisionalPlan(data).exercises,
-        { avoidParts: [...avoidParts, ...standardParts], jointExercises }, counts, plan);
-    }
-    const otherParts = [...new Set(selected.map(c => c.ex.part))].slice(0, 2);
-    selected = selected.filter(c => otherParts.includes(c.ex.part));
-  }
-  // 同じ部位の2種目目より、もう一方の部位の1種目目を先にする。
-  const chosenParts = [...new Set(selected.map(c => c.ex.part))];
-  const first = chosenParts.map(part => selected.find(c => c.ex.part === part));
-  selected = [...new Set([...first, ...selected])];
-  const short = variant === 'short';
-  if (short) selected = selected.slice(0, 2);
-
-  const items = selected.map(candidate => {
-    const { ex, item } = candidate;
-    const { load, targetAt } = dailyPrescription(data, candidate, today);
-    // 最短でも1セット1分。外部計画の巨大なセット数を配列に展開しない。
-    const sets = Math.min(item.sets, short ? 2 : data.settings.coach?.minutes ?? 30);
-    return { ...ex, sets, load, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
-  });
-  const { exercises, estimatedMinutes } = fitDailyPlan(items, variant, data.settings);
+  const { exercises, estimatedMinutes } = fitMenu(data, plan, today, variant, { avoidParts, jointExercises }, counts);
   const parts = [...new Set(exercises.map(ex => ex.part))];
   const facts = parts.map(part => `${part}が${counts[part] ?? 0}セット`).join('、');
   const excluded = avoidParts.length ? `${avoidParts.join('・')}を除外しています。` : '';

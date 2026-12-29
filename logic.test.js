@@ -1857,6 +1857,143 @@ test('preferences and joint answers normalize independently without adding optio
     { effort: 'hard', discomfort: ['腕'], jointExercises: ['e1'] }, { jointExercises: [] }, undefined]);
 });
 
+test('provisional moves use the latest recorded set through today and stable ties within a preference', () => {
+  const d = data({
+    exercises: [ex(), ex({ id: 'old', name: '旧' }), ex({ id: 'new', name: '新' })],
+    sessions: [
+      ses(today, [set({ exerciseId: 'new', reps: 8 })], { light: true }),
+      ses('2026-10-21', [set({ reps: 12 })]),
+      ses('2026-10-18', [set({ exerciseId: 'old', reps: 10 })]),
+      ses('2026-10-10', [set({ exerciseId: 'new', reps: 9 })])
+    ]
+  });
+  const moves = () => buildDailyPlan(d, null, today).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves(), ['new']);
+  d.exercises[1].preference = 'prefer';
+  assert.deepEqual(moves(), ['old']);
+  delete d.exercises[1].preference;
+  d.exercises[2].preference = 'less';
+  assert.deepEqual(moves(), ['old']);
+  delete d.exercises[2].preference;
+  d.sessions[0].sets.push(set({ exerciseId: 'old', reps: 12 }));
+  assert.deepEqual(moves(), ['old']);
+});
+
+test('untried provisional moves favor a base exercise and require usable equipment and healthy joints', () => {
+  const d = data({ exercises: [
+    ex({ id: 'upper', name: '上位' }),
+    ex({ id: 'band', name: 'バンド', type: 'band', preference: 'prefer' }),
+    ex({ id: 'joint', name: '関節', preference: 'prefer' }),
+    ex({ id: 'avoid', name: '除外', preference: 'avoid' }),
+    ex({ nextId: 'upper' })
+  ] });
+  const moves = () => buildDailyPlan(d, null, today, { jointExercises: ['joint'] }).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves(), ['e1']);
+  d.exercises.at(-1).archived = true;
+  assert.deepEqual(moves(), ['upper']);
+  d.exercises[0].archived = true;
+  assert.deepEqual(moves(), []);
+  d.bands = bands;
+  assert.deepEqual(moves(), ['band']);
+});
+
+test('provisional part order breaks weekly ties by longest gap across all moves, after explicit priority', () => {
+  const d = coachData({ sessions: [
+    ses('2026-10-17', [set({ exerciseId: 'other', reps: 9 })]),
+    ses('2026-10-15', [set({ exerciseId: 'row', reps: 10, bandId: 'r' })]),
+    ses('2026-10-11', [set({ exerciseId: 'legs', reps: 8 })]),
+    ses('2026-10-01', [set({ reps: 10 })]),
+    ses('2026-10-21', [set({ exerciseId: 'raise', reps: 10, kg: 2 })])
+  ] });
+  d.exercises.push(ex({ id: 'other', name: '別種目', preference: 'less' }));
+  const moves = variant => buildDailyPlan(d, null, today, { variant }).exercises.map(e => [e.exerciseId, e.sets]);
+  assert.deepEqual(moves('standard'), [['raise', 3], ['legs', 3]]);
+  assert.deepEqual(moves('short'), [['raise', 2], ['legs', 2]]);
+  assert.deepEqual(moves('alt'), [['row', 3], ['e1', 3]]);
+  d.settings.coach = { priorityParts: ['胸', '背中'] };
+  assert.deepEqual(moves('standard'), [['e1', 3], ['row', 3]]);
+});
+
+test('provisional weekly progress takes precedence over longer gaps and completed priorities', () => {
+  const d = data({
+    exercises: [ex(), ex({ id: 'legs', name: 'スクワット', part: '脚' })],
+    sessions: [
+      ses('2026-10-19', [set({ reps: 10 }), set({ reps: 9 })]),
+      ses(today, [set({ exerciseId: 'legs', reps: 8 })])
+    ]
+  });
+  const parts = () => buildDailyPlan(d, null, today).exercises.map(e => e.part);
+  assert.deepEqual(parts(), ['脚', '胸']);
+  d.settings.coach = { priorityParts: ['胸'], daysPerWeek: 1 };
+  assert.deepEqual(parts(), ['胸', '脚']);
+  d.sessions[0].sets.push(set({ reps: 8 }));
+  assert.deepEqual(parts(), ['脚', '胸']);
+});
+
+test('provisional name collisions keep the priority part first and use its next distinct move', () => {
+  const d = data({ exercises: [
+    ex({ name: 'プレス' }),
+    ex({ id: 'press', part: '肩', name: 'プレス' }),
+    ex({ id: 'raise', part: '肩', name: 'レイズ' })
+  ] });
+  d.settings.coach = { priorityParts: ['肩'] };
+  const moves = () => buildDailyPlan(d, null, today).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves(), ['raise', 'e1']);
+  d.exercises.pop();
+  assert.deepEqual(moves(), ['press']);
+  d.exercises.push(ex({ id: 'legs', name: 'スクワット', part: '脚' }));
+  assert.deepEqual(moves(), ['press', 'legs']);
+});
+
+for (const [variant, minutes, sec] of [['standard', 5, 300], ['short', 30, 600], ['alt', 5, 300]]) {
+  test(`provisional ${variant} tries the next move only when the first set cannot fit`, () => {
+    const d = data({
+      exercises: [
+        ex({ id: 'plank', name: 'プランク', part: '体幹', type: 'time' }),
+        ex({ id: 'situp', name: '腹筋', part: '体幹' }),
+        ex({ id: 'crunch', name: 'クランチ', part: '体幹' })
+      ],
+      sessions: [ses('2026-10-18', [set({ exerciseId: 'plank', sec })])]
+    });
+    d.settings.coach = { minutes };
+    let plan = null;
+    if (variant === 'alt') {
+      d.exercises.push(ex());
+      plan = coachPlan({ exercises: [{ exerciseId: 'e1', sets: 3 }] });
+    }
+    const moves = () => buildDailyPlan(d, plan, today, { variant }).exercises.map(e => [e.exerciseId, e.targets]);
+    assert.deepEqual(moves(), [['situp', [10, 10]]]);
+    d.sessions[0].sets[0].sec -= 5;
+    assert.deepEqual(moves(), [['plank', [sec]]]);
+  });
+}
+
+test('provisional fallback accounts for rest and time spent on the first part', () => {
+  const d = data({
+    exercises: [ex(), ex({ id: 'plank', name: 'プランク', part: '体幹', type: 'time' }),
+      ex({ id: 'situp', name: '腹筋', part: '体幹' })],
+    sessions: [ses('2026-10-18', [set({ exerciseId: 'plank', sec: 150 })])]
+  });
+  d.settings.coach = { minutes: 10 };
+  const daily = buildDailyPlan(d, null, today);
+  assert.deepEqual(daily.exercises.map(e => [e.exerciseId, e.sets]), [['e1', 3], ['situp', 1]]);
+  assert.equal(daily.estimatedMinutes, 9);
+});
+
+test('only the provisional alt fallback limits each part to one move on an active plan', () => {
+  const d = coachData();
+  d.exercises.push(ex({ id: 'extra', name: '別種目' }), ex({ id: 'lunge', name: 'ランジ', part: '脚' }));
+  d.sessions.push(ses('2026-10-10', [set({ exerciseId: 'lunge', reps: 10 })]));
+  const p = coachPlan({ exercises: coachPlan().exercises.slice(0, 3) });
+  const moves = variant => buildDailyPlan(d, p, today, { variant }).exercises.map(e => e.name);
+  assert.deepEqual(moves('standard'), ['ロー', 'レイズ', 'プルアパート']);
+  assert.deepEqual(moves('alt'), ['腕立て', 'ランジ']);
+  p.exercises.push({ exerciseId: 'legs', sets: 2 }, { exerciseId: 'lunge', sets: 2 });
+  assert.deepEqual(moves('alt'), ['スクワット', 'ランジ']);
+  p.exercises = p.exercises.slice(-2);
+  assert.deepEqual(moves('short'), ['スクワット', 'ランジ']);
+});
+
 test('same-part ranking keeps the other part in place and swaps exclude duplicates and blocked moves', () => {
   const d = coachData();
   d.exercises[0].preference = 'less';
@@ -1868,7 +2005,7 @@ test('same-part ranking keeps the other part in place and swaps exclude duplicat
   const before = structuredClone(d);
   for (const p of [plan, null]) {
     const moves = buildDailyPlan(d, p, today).exercises;
-    assert.deepEqual(moves.filter(e => e.part === '胸').map(e => e.exerciseId), ['best', 'other', 'e1']);
+    assert.deepEqual(moves.filter(e => e.part === '胸').map(e => e.exerciseId), p ? ['best', 'other', 'e1'] : ['best']);
     assert.notEqual(moves[1].part, '胸');
   }
   assert.deepEqual(swapCandidates(d, 'other').map(e => e.id), ['best', 'e1']);

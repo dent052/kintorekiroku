@@ -3742,6 +3742,31 @@ test('coach strategy, review, separate replies, evidence and progress use actual
   await close();
 });
 
+test('invalid plan shows one move per part, prioritizes longer gaps and starts the displayed six sets', async t => {
+  const data = fixture();
+  const [push, row, plank, advanced] = data.exercises;
+  data.exercises = [row, advanced, { ...push, id: 'extra', name: '別の腕立て', nextId: null }, push,
+    plank, { ...plank, id: 'side', name: 'サイドプランク' }];
+  const previous = data.sessions.at(-1);
+  data.sessions = [
+    { ...previous, id: 'chest', date: '2020-01-01', sets: [previous.sets[0]] },
+    { ...previous, id: 'back', date: '2020-01-10', sets: [previous.sets[3]] }
+  ];
+  const { page, errors, close } = await open({ data, extra: { 'kintore:plan': { exercises: [] } } });
+  t.after(close);
+  const ids = () => page.locator('.prescription').evaluateAll(rows => rows.map(row => row.dataset.exerciseId));
+  assert.match(await page.locator('.see').textContent(), /計画未着 ・ 暫定メニュー/);
+  assert.deepEqual(await ids(), ['e3', 'e1']);
+  assert.match(await page.locator('.menu-caption').textContent(), /6セット/);
+  await page.locator('.variants').getByRole('button', { name: '別部位' }).click();
+  assert.deepEqual(await ids(), ['e2']);
+  await page.locator('.variants').getByRole('button', { name: '標準' }).click();
+  await press(page, '始める').click();
+  const entries = await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:training')).training.entries);
+  assert.deepEqual(entries.map(e => [e.id, e.sets.length]), [['e3', 3], ['e1', 3]]);
+  assert.deepEqual(errors, []);
+});
+
 test('provisional plans and manual adjustment work before arrival and outside the phase', async () => {
   const plan = coachPlan();
   plan.phase.end = plan.phase.start;
