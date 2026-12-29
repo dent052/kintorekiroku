@@ -1,5 +1,6 @@
 import { workoutCard } from './card.js';
 import { library, starters, searchKey, sameExercise, routineChoices } from './library.js';
+import { formGuide } from './forms.js';
 import { burst, closeFx, soundEnabled, toggleSound } from './break.js';
 import {
   compareSets, localDate, parseImport, value, load, recent, totalDays,
@@ -430,11 +431,15 @@ function back() {
   window.history.back();
 }
 
+let formParent = null;
 window.addEventListener('popstate', event => {
   const next = event.state ?? { mode: 'today', depth: 0 };
   const open = [...document.querySelectorAll('dialog[open]')].at(-1);
   if (open && open.dataset.historySheet !== next.sheet) open.close();
-  if (next.sheet) return;
+  // A read-only preview must not rebuild the editor and lose unsaved selections.
+  const fromForm = formParent === screen && next.mode === currentMode && next.depth === screen.depth;
+  formParent = null;
+  if (next.sheet || fromForm) return;
   if (!open && currentMode === 'summary' && next.mode !== 'summary') {
     training = null;
     saveTraining();
@@ -1086,7 +1091,7 @@ function swapButton(daily, item, entry) {
         sheet.close();
         render();
       }, 'row');
-      content.append(pick);
+      content.append(withFormButton(pick, ex));
     }
   }, 'pill swap');
   button.setAttribute('aria-label', item.name + 'の入れ替え・相性');
@@ -1098,7 +1103,22 @@ function menuRow(row, daily, id, resume = false) {
   const item = daily.exercises.find(ex => ex.exerciseId === id) ?? resolvePlanExercise(state, { exerciseId: id });
   if (!item) return row;
   const group = element('div', '', 'swap-row');
-  group.append(row, swapButton(daily, item, entry));
+  group.append(row);
+  const demo = formButton(item);
+  if (demo && row.classList.contains('prescription')) {
+    // Keep the demo separate from the button that opens the history.
+    const preview = element('img');
+    preview.alt = '';
+    preview.onerror = () => preview.remove();
+    preview.src = formGuide(item).images.at(-1);
+    demo.prepend(preview);
+    group.classList.add('with-preview');
+    group.prepend(demo);
+  } else if (demo) {
+    group.classList.add('with-demo');
+    group.append(demo);
+  }
+  group.append(swapButton(daily, item, entry));
   return group;
 }
 
@@ -1220,7 +1240,7 @@ function showLibrary(plan, { count, onAdded, replace, part } = {}) {
         item.part + ' ・ ' + typeName(item)));
       button.disabled = exists && !plan;
       button.setAttribute('aria-pressed', String(chosen.has(item)));
-      list.append(button);
+      list.append(withFormButton(button, item));
     }
     if (!list.children.length) list.append(element('p', '該当する種目がありません', 'dim'));
     list.scrollTop = 0;
@@ -1630,6 +1650,14 @@ function completedHome(today, sets, daily) {
   dock.append(launch);
 }
 
+// Keep prescribed sets and targets frozen, but show the current movement when
+// a saved exercise was renamed while paused or the old snapshot lacks a name.
+function currentMove(item) {
+  const ex = state.exercises.find(ex => ex.id === item.exerciseId);
+  if (!ex || (ex.name === item.name && ex.type === item.type)) return item;
+  return { ...item, name: ex.name, type: ex.type, part: ex.part, cue: '' };
+}
+
 function renderToday() {
   view.replaceChildren();
   dock.replaceChildren();
@@ -1637,7 +1665,8 @@ function renderToday() {
   const today = localDate(now);
   displayedDate = today;
   const resume = training?.date === today;
-  const daily = resume && training.daily ? training.daily : dailyMenu(today);
+  const saved = resume && training.daily ? training.daily : dailyMenu(today);
+  const daily = { ...saved, exercises: saved.exercises.map(currentMove) };
   if (!state.exercises.length && !state.sessions.length && !daily.exercises.length) {
     welcome();
     return;
@@ -1763,8 +1792,10 @@ function renderPlan(resume, today, todaySets, daily) {
     for (const id of ids) {
       const item = !manual && daily.exercises.find(ex => ex.exerciseId === id);
       if (item) {
+        const guide = formGuide(item);
         const row = action('', () => {
           if (!item.isNew || resume) return go('detail', { id, from: 'today' });
+          if (guide) return showForm(item, guide, '目安　' + item.targets.join(' / ') + unit(item));
           const { content } = homeSheet(item.name);
           content.append(element('h3', 'フォームの要点'), element('p', item.cue || '要点は未登録です。'),
             element('p', '目安　' + item.targets.join(' / ') + unit(item)));
@@ -1772,10 +1803,12 @@ function renderPlan(resume, today, todaySets, daily) {
         row.dataset.exerciseId = id;
         const name = element('span', item.name, 'name');
         if (item.isNew && !resume) name.append(element('b', '新種目', 'new'));
-        name.append(element('small', (loadText(item, item.load) || '自重') + ' ・ ' + item.sets + 'セット'));
-        const aim = element('span', '目安 ', 'aim');
+        name.append(element('small', (guide ? item.part + '・' : '') +
+          (loadText(item, item.load) || '自重') + '・' + item.sets + 'セット'));
+        const aim = element('span', '', 'aim');
         aim.append(element('b', String(item.targets[0]), 'num'), document.createTextNode(unit(item)));
-        row.append(partBadge(item.part), name, aim);
+        if (!guide) row.append(partBadge(item.part));
+        row.append(name, aim);
         lines.append(menuRow(row, daily, id, resume));
         continue;
       }
@@ -1861,6 +1894,163 @@ function homeSheet(title) {
   document.body.append(sheet);
   sheet.showModal();
   return { sheet, content };
+}
+
+function formButton(ex, label = '見本') {
+  const guide = formGuide(ex);
+  if (!guide) return null;
+  const button = action(label, () => showForm(ex, guide), 'pill form-button');
+  button.setAttribute('aria-label', ex.name + 'のフォーム見本');
+  button.setAttribute('aria-haspopup', 'dialog');
+  return button;
+}
+
+function withFormButton(row, ex, label) {
+  const button = formButton(ex, label);
+  if (!button) return row;
+  const group = element('div', '', 'form-row');
+  group.append(row, button);
+  return group;
+}
+
+function formLink(label, url) {
+  const link = element('a', label);
+  link.href = url;
+  link.target = '_blank';
+  link.rel = 'noopener noreferrer';
+  return link;
+}
+
+function showForm(ex, guide, target) {
+  const { sheet, content } = homeSheet(ex.name);
+  formParent = screen;
+  sheet.classList.add('form-sheet');
+  const frames = element('div', '', 'form-frames');
+  const notice = element('p', '', 'form-notice');
+  notice.setAttribute('role', 'status');
+  let disablePlayback;
+  const steps = guide.images.map((url, index) => {
+    const figure = element('figure');
+    const caption = element('figcaption');
+    const image = element('img');
+    image.alt = ex.name + '　' + guide.steps[index];
+    image.onload = () => {
+      if (image.naturalWidth > image.naturalHeight * 2) frames.classList.add('wide');
+    };
+    image.onerror = () => {
+      image.hidden = true;
+      disablePlayback?.();
+      notice.textContent = '図を読み込めませんでした。通信環境を確認してください。';
+    };
+    image.src = url;
+    if (guide.steps.length > 1) caption.append(element('b', String(index + 1)));
+    caption.append(document.createTextNode(guide.steps[index]));
+    figure.append(image, caption);
+    return figure;
+  });
+  frames.append(...steps);
+  content.append(frames, notice);
+  if (guide.id === 'bulgarian-split-squat' && ex.type !== 'weight') {
+    content.append(element('p', '図ではダンベルを持っていますが、自重の場合は手ぶらで行います。'));
+  }
+  if (ex.cue) content.append(element('p', ex.cue, 'form-tip'));
+  if (target) content.append(element('p', target));
+  if (guide.example) content.append(formLink('実演動画を見る（Mayo Clinic）↗',
+    'https://www.mayoclinic.org/healthy-lifestyle/fitness/multimedia/' + guide.example));
+  const credit = element('small', '', 'form-credit');
+  credit.append('図　', formLink('Open Exercise Illustrations', 'https://github.com/hitmanrepo/open-exercise-illustrations'), ' / CC0');
+  content.append(credit);
+  if (steps.length === 1) return;
+
+  if (guide.video) {
+    addFormVideo(sheet, content, frames, credit, notice, guide.video, ex.name);
+    return;
+  }
+  const label = '▶ ' + steps.length + 'コマ再生';
+  let interval, index;
+  function advance() {
+    steps.forEach((step, i) => step.hidden = i !== index);
+    index = (index + 1) % steps.length;
+  }
+  function stop() {
+    clearInterval(interval);
+    interval = null;
+    steps.forEach(step => step.hidden = false);
+    frames.classList.remove('playing');
+    toggle.textContent = label;
+  }
+  const toggle = action(label, () => {
+    if (interval) stop();
+    else {
+      index = 0;
+      advance();
+      interval = setInterval(advance, 1400);
+      frames.classList.add('playing');
+      toggle.textContent = '並べて見る';
+    }
+    content.scrollTop = 0;
+  }, 'go sm');
+  disablePlayback = () => {
+    stop();
+    toggle.remove();
+  };
+  sheet.addEventListener('close', stop, { once: true });
+  sheet.querySelector('.dialog-actions').append(toggle);
+}
+
+function addFormVideo(sheet, content, frames, credit, notice, id, name) {
+  const label = '▶ 3D動画を見る';
+  let video;
+  const toggle = action(label, () => {
+    if (video) stopVideo();
+    else playVideo();
+    content.scrollTop = 0;
+  }, 'go sm');
+  sheet.querySelector('.dialog-actions').append(toggle);
+  const source = element('small', '', 'form-credit');
+  source.append('動画　© 2026 ', formLink('SportsReflector Research',
+    'https://sportsreflector.com/animations/' + id), ' / ',
+    formLink('CC BY 4.0', 'https://creativecommons.org/licenses/by/4.0/'));
+  function stopVideo() {
+    if (!video) return;
+    video.pause();
+    video.remove();
+    URL.revokeObjectURL(video.src);
+    video = null;
+    source.replaceWith(credit);
+    frames.hidden = false;
+    toggle.textContent = label;
+  }
+  async function playVideo() {
+    toggle.disabled = true;
+    toggle.textContent = '読み込み中…';
+    notice.textContent = '';
+    try {
+      // Fetch the whole short clip so the service worker can cache it for
+      // offline playback. Native video requests may only fetch byte ranges.
+      const response = await fetch('./forms/' + id + '.mp4');
+      if (!response.ok) throw new Error();
+      const clip = await response.blob();
+      if (!sheet.open) return;
+      video = element('video');
+      video.setAttribute('aria-label', name + 'の3D動画');
+      video.controls = video.loop = video.muted = video.playsInline = true;
+      video.src = URL.createObjectURL(clip);
+      frames.hidden = true;
+      frames.after(video);
+      credit.replaceWith(source);
+      toggle.textContent = '図に戻る';
+      await video.play();
+    } catch (error) {
+      if (error.name === 'NotAllowedError' && video) return; // Native controls remain available.
+      stopVideo();
+      toggle.textContent = label;
+      notice.textContent = '動画を再生できませんでした。手順を確認してください。';
+    } finally {
+      toggle.disabled = false;
+    }
+  }
+  sheet.addEventListener('close', stopVideo, { once: true });
 }
 
 function changeMenu(onSelect) {
@@ -2172,7 +2362,7 @@ function nextUnfinished() {
   return -1;
 }
 
-function trainingTop() {
+function trainingTop(ex) {
   const top = element('div', '', 'tr-top');
   const progress = action('', trainingExercises, 'prog');
   const dots = element('div', '', 'dots');
@@ -2185,7 +2375,10 @@ function trainingTop() {
   progress.append(dots, element('span', (training.index + 1) + ' / ' + training.entries.length, 'k'));
   progress.setAttribute('aria-label', '今日の種目 ' + (training.index + 1) + ' / ' + training.entries.length);
   if (training.circuit) progress.append(element('b', '↻ サーキット', 'circuit-mark'));
-  top.append(progress, action('終了', requestFinishWorkout, 'end'));
+  top.append(progress);
+  const demo = formButton(ex, 'フォーム');
+  if (demo) top.append(demo);
+  top.append(action('終了', requestFinishWorkout, 'end'));
   return top;
 }
 
@@ -2207,10 +2400,10 @@ function renderTrainPaper() {
   const tag = element('span', '', 'tag2');
   tag.append(partBadge(ex.part), document.createTextNode(ex.part));
   const daily = training.daily ?? { variant: 'custom', exercises: [] };
-  const source = item ?? resolvePlanExercise(state, { exerciseId: ex.id });
+  const source = item ? currentMove(item) : resolvePlanExercise(state, { exerciseId: ex.id });
   head.append(title, tag);
   if (source) head.append(swapButton(daily, source, entry));
-  view.replaceChildren(trainingTop(), head);
+  view.replaceChildren(trainingTop(source ?? ex), head);
   // 長い種目名は1行に収まるまで字を小さくする
   for (let size = 32; size >= 22 && title.scrollWidth > title.clientWidth; size -= 2) {
     title.style.fontSize = size + 'px';
@@ -2326,7 +2519,7 @@ function renderTrainPaper() {
     if (!info.changed) slot.classList.add('aimed');
   }
   view.append(slot, track);
-  if (!rest && (item?.cue || ex.cue)) view.append(element('p', item?.cue || ex.cue, 'cue'));
+  if (!rest && source?.cue) view.append(element('p', source.cue, 'cue'));
   if (!item?.load && !rest && !training.light && !done.length && !previousSets.length && (!focus || personal)) {
     const amount = value(ex, entry.sets[0]);
     const choose = action(personal ? '目標を解除' : '目標 ' + amount + (unit || '回'), () => {
@@ -3917,8 +4110,8 @@ function renderDetail() {
   const today = localDate(new Date());
   const body = screen.id === 'body';
   const ex = state.exercises.find(ex => ex.id === screen.id);
-  view.append(action(screen.from === 'today' ? '‹ 今日' : screen.from === 'coach' ? '‹ コーチ' : '‹ 進捗', back, 'back'),
-    element('h1', body ? '体重' : ex.name, 'exname'));
+  const previous = action(screen.from === 'today' ? '‹ 今日' : screen.from === 'coach' ? '‹ コーチ' : '‹ 進捗', back, 'back');
+  view.append(body ? previous : withFormButton(previous, ex, 'フォーム'), element('h1', body ? '体重' : ex.name, 'exname'));
   const entries = body
     ? [...state.body].sort((a, b) => a.date.localeCompare(b.date))
     : setHistory(state, ex.id);
@@ -4576,7 +4769,10 @@ function renderExercises() {
       toggle.setAttribute('aria-label', ex.name + (added.has(ex.id) ? 'は追加済み' : 'を選択'));
       toggle.disabled = added.has(ex.id) || !availableExercise(ex, exclusions);
       toggles.set(ex.id, toggle);
-      row.append(button, toggle);
+      row.append(button);
+      const demo = formButton(ex);
+      if (demo) row.append(demo);
+      row.append(toggle);
       group.append(row);
     }
     groups.push(group);

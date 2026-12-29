@@ -1,6 +1,37 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { localDate } from './logic.js';
+import { existsSync } from 'node:fs';
+import { library } from './library.js';
+import { formGuide } from './forms.js';
+
+test('library exercises and home variants have matching local form assets', () => {
+  const variants = [
+    ['膝付き腕立て伏せ', 'reps', 'knee-push-up'],
+    ['シーテッドバンドローイング', 'band', 'band-row'],
+    ['ブルガリアンスクワット（左）', 'reps', 'bulgarian-split-squat'],
+    ['ブルガリアンスクワット (右)', 'reps', 'bulgarian-split-squat'],
+    ['レッグカール', 'band', 'band-lying-leg-curl'],
+    ['レッグカール', 'weight', 'leg-curl'],
+    ['スクワット', 'reps', 'bodyweight-squat'],
+    ['スクワット', 'weight', 'goblet-squat'],
+    ['ダンベルスクワット', 'weight', 'dumbbell-squat'],
+    ['インクライン腕立て伏せ', 'reps', 'incline-push-up'],
+    ['壁腕立て伏せ', 'reps', 'wall-push-up']
+  ];
+  for (const [name, type, id] of variants) assert.equal(formGuide({ name, type }).id, id);
+  for (const ex of [...library, ...variants.map(([name, type]) => ({ name, type }))]) {
+    const guide = formGuide(ex);
+    assert.ok(guide, ex.name);
+    assert.equal(guide.images.length, guide.steps.length);
+    const assets = [...guide.images];
+    if (guide.video) assets.push('./forms/' + guide.video + '.mp4');
+    for (const url of assets) assert.ok(existsSync(new URL(url, import.meta.url)), url);
+  }
+  assert.equal(formGuide({ name: '知らない腕立て伏せ' }), null);
+  assert.equal(formGuide({ name: 'ショルダープレス', type: 'band' }), null);
+  assert.equal(formGuide({}), null);
+});
 
 // app.js の保存・同期・復元を node --test で確かめる足場。
 // localStorage と fetch は globalThis を差し替え、DOM は何を呼ばれても黙って受ける代役で起動だけ通す

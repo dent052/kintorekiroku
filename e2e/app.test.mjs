@@ -11,7 +11,8 @@ import { localDate, line, firstSetResult, menuExercises, prefill, weekHeat, clea
   bodyAvg7, feed, setHistory, weekStart, value, load } from '../logic.js';
 
 const root = path.resolve(import.meta.dirname, '..');
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
+  '.webmanifest': 'application/manifest+json', '.webp': 'image/webp', '.mp4': 'video/mp4' };
 let server, base, browser;
 
 before(async () => {
@@ -4144,4 +4145,133 @@ test('H2: manual numeric lines also stay fixed if previous records are edited', 
   await page.getByLabel('今日の記録を見る').click();
   await page.waitForSelector('.sumrow');
   assert.equal(await page.locator('.sumrow .stamp').count(), 1);
+});
+
+test('form previews distinguish equipment, advance frames and keep the plan and current set intact', async t => {
+  const data = fixture();
+  data.exercises[1].name = 'シーテッドバンドローイング';
+  const plan = coachPlan();
+  const { page, errors, close } = await open({ data, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5500);
+  await page.setViewportSize({ width: 320, height: 568 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const clips = [];
+  page.on('request', request => { if (request.url().endsWith('.mp4')) clips.push(request.url()); });
+  const demo = page.locator('.form-sheet');
+  await page.getByRole('button', { name: 'シーテッドバンドローイングのフォーム見本' }).click();
+  await demo.locator('img').evaluateAll(images => Promise.all(images.map(i => i.decode())));
+  assert.deepEqual(await demo.locator('img').evaluateAll(images => images.map(i => i.getAttribute('src'))),
+    ['./forms/band-row/start.webp', './forms/band-row/end.webp']);
+  await demo.getByText(/2コマ再生/).click();
+  assert.equal(await demo.locator('figure:visible').count(), 1);
+  await demo.locator('figure').last().waitFor({ state: 'visible' });
+  await demo.getByText('並べて見る').click();
+  assert.equal(await demo.locator('figure:visible').count(), 2);
+  await closeSheet(page);
+  await page.getByRole('button', { name: 'サイドレイズのフォーム見本' }).click();
+  assert.deepEqual(clips, []);
+  await demo.getByText(/3D動画/).click();
+  await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+  assert.ok(await demo.locator('video').evaluate(v => v.loop && v.muted && v.controls && v.playsInline));
+  assert.match(clips[0], /\/forms\/db-lateral-raise.mp4$/);
+  await demo.getByText('図に戻る').click();
+  assert.equal(await page.locator('video').count(), 0);
+  await closeSheet(page);
+  assert.equal((await stored(page)).exercises.length, data.exercises.length);
+  await press(page, '始める').click();
+  await press(page, 'シーテッドバンドローイング 1回増やす').click();
+  const before = await page.locator('.counter .num').textContent();
+  await page.locator('.tr-top .form-button').click();
+  assert.ok((await demo.innerText()).includes(plan.exercises[0].cue));
+  await page.goBack();
+  await demo.waitFor({ state: 'detached' });
+  assert.equal(await page.locator('.counter .num').textContent(), before);
+  assert.equal((await stored(page)).sessions.length, data.sessions.length);
+  await principles(page);
+  assert.deepEqual(errors, []);
+});
+
+test('a preview preserves search, selection and parent sheet even with missing media', async t => {
+  const { page, close, errors } = await open({ data: fixture() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.route('**/forms/**', route => route.abort());
+  await manage(page);
+  await page.getByRole('button', { name: '腕立て伏せを選択', exact: true }).click();
+  await page.getByRole('button', { name: '腕立て伏せのフォーム見本', exact: true }).click();
+  await sheet(page).getByText(/3D動画/).click();
+  await sheet(page).getByText(/動画を再生できません/).waitFor();
+  assert.equal(await sheet(page).locator('figcaption').count(), 2);
+  await closeSheet(page);
+  assert.equal(await page.getByRole('button', { name: '腕立て伏せを選択', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'バンドロウのフォーム見本' }).click();
+  await sheet(page).getByText(/図を読み込めません/).waitFor();
+  assert.equal(await sheet(page).locator('.go').count(), 0);
+  assert.equal(await sheet(page).locator('figcaption:visible').count(), 2);
+  await closeSheet(page);
+  await pill(page, '一覧から追加').click();
+  const list = page.locator('dialog.library');
+  await list.getByRole('searchbox').fill('プランク');
+  await list.getByText('サイドプランク', { exact: true }).click();
+  await list.getByRole('button', { name: 'サイドプランクのフォーム見本' }).click();
+  await sheet(page).getByText(/図を読み込めません/).waitFor();
+  assert.equal(await sheet(page).locator('figure').count(), 1);
+  assert.equal(await sheet(page).locator('.go').count(), 0);
+  await page.goBack();
+  await page.locator('.form-sheet').waitFor({ state: 'detached' });
+  assert.equal(await list.getByRole('searchbox').inputValue(), 'プランク');
+  assert.equal(await list.locator('.row[aria-pressed=true] span').textContent(), 'サイドプランク');
+  await closeSheet(page);
+  assert.deepEqual(errors, []);
+});
+
+test('resuming after a rename or an old nameless snapshot uses the current exercise form', async t => {
+  const { page, close, errors } = await open({ data: fixture(), extra: singleMovePlan() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('kintore:data'));
+    data.exercises[0].name = '膝付き腕立て伏せ';
+    localStorage.setItem('kintore:data', JSON.stringify(data));
+  });
+  for (const missingName of [false, true]) {
+    if (missingName) await page.evaluate(() => {
+      const saved = JSON.parse(localStorage.getItem('kintore:training'));
+      delete saved.training.daily.exercises[0].name;
+      localStorage.setItem('kintore:training', JSON.stringify(saved));
+    });
+    await page.reload();
+    assert.match(await page.locator('.with-preview img').getAttribute('src'), /knee-push-up/);
+    await press(page, '続きから').click();
+    await page.locator('.tr-top .form-button').click();
+    assert.match(await sheet(page).locator('img').first().getAttribute('src'), /knee-push-up/);
+    await closeSheet(page);
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('form illustrations and a played clip can be opened again offline', async t => {
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  t.after(() => context.close());
+  const page = await context.newPage();
+  page.setDefaultTimeout(8000);
+  await page.route('https://fonts.googleapis.com/**', route => route.abort());
+  await page.goto(base);
+  await page.evaluate(async data => {
+    localStorage.setItem('kintore:data', JSON.stringify(data));
+    await navigator.serviceWorker.ready;
+  }, fixture());
+  await page.waitForFunction(() => navigator.serviceWorker.controller);
+  for (const offline of [false, true]) {
+    await context.setOffline(offline);
+    await page.reload();
+    await manage(page);
+    await page.getByRole('button', { name: '腕立て伏せのフォーム見本', exact: true }).click();
+    await sheet(page).locator('img').evaluateAll(images => Promise.all(images.map(i => i.decode())));
+    await sheet(page).getByText(/3D動画/).click();
+    await page.waitForFunction(() => document.querySelector('video')?.currentTime > 0);
+    await closeSheet(page);
+  }
 });
