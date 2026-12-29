@@ -1,13 +1,12 @@
-// Training flow with the real data: before set, verdict, rest, all sets, summary. Usage: node docs/handoff/shots-train.mjs <dir>
-import { chromium } from '/home/user/kintorekiroku/node_modules/playwright/index.mjs';
-import { readFileSync } from 'node:fs';
+// Training flow with sample data: before set, verdict, rest, all sets, summary. Usage: node docs/handoff/shots-train.mjs <dir>
+import { chromium } from 'playwright';
+import { seedDemo } from './sample.mjs';
 const out = process.argv[2];
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/opt/pw-browsers/chromium' });
 const p = await (await b.newContext({ viewport: { width: 360, height: 760 }, deviceScaleFactor: 2, hasTouch: true })).newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message));
 await p.goto('http://localhost:8080/');
-await p.evaluate(([d, posts]) => { localStorage.clear(); localStorage.setItem('kintore:data', d); localStorage.setItem('kintore:posts', posts); },
-  [readFileSync('/home/user/kintorekiroku-data/data.json', 'utf8'), readFileSync('/home/user/kintorekiroku-data/posts.json', 'utf8')]);
+await seedDemo(p);
 await p.reload(); await p.waitForTimeout(1200);
 const shot = async name => { await p.waitForTimeout(300); await p.screenshot({ path: `${out}/${name}.png` }); };
 await p.click('.press >> text=始める'); await shot('t1-goal');

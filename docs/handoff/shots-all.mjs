@@ -1,12 +1,12 @@
-// Every screen with the real data (data repo clone at ../kintorekiroku-data). Run after EVERY change, not only the changed screens. Usage: node docs/handoff/shots-all.mjs <dir>
-import { chromium } from '/home/user/kintorekiroku/node_modules/playwright/index.mjs';
-import { readFileSync } from 'node:fs';
+// Every screen with sample data. Run after EVERY change, not only the changed screens. Usage: node docs/handoff/shots-all.mjs <dir>
+import { chromium } from 'playwright';
+import { seedDemo } from './sample.mjs';
 const out = process.argv[2];
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/opt/pw-browsers/chromium' });
 const p = await (await b.newContext({ viewport: { width: 360, height: 760 }, hasTouch: true })).newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message));
 await p.goto('http://localhost:8080/');
-await p.evaluate(d => { localStorage.clear(); localStorage.setItem('kintore:data', d); }, readFileSync('/home/user/kintorekiroku-data/data.json', 'utf8'));
+await seedDemo(p);
 await p.reload(); await p.waitForTimeout(1000);
 let n = 0; const shot = async name => { await p.waitForTimeout(300); await p.screenshot({ path: `${out}/${String(++n).padStart(2, '0')}-${name}.png` }); };
 await shot('home');

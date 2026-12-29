@@ -1,13 +1,12 @@
-// Review shots: every screen plus sheets, with the real data and coach posts. Usage: node docs/handoff/shots-review.mjs <dir>
-import { chromium } from '/home/user/kintorekiroku/node_modules/playwright/index.mjs';
-import { readFileSync } from 'node:fs';
+// Review shots: every screen plus sheets, with sample data and coach posts. Usage: node docs/handoff/shots-review.mjs <dir>
+import { chromium } from 'playwright';
+import { seedDemo } from './sample.mjs';
 const out = process.argv[2];
-const b = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' });
+const b = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH ?? '/opt/pw-browsers/chromium' });
 const p = await (await b.newContext({ viewport: { width: 360, height: 760 }, deviceScaleFactor: 2, hasTouch: true })).newPage();
 const errs = []; p.on('pageerror', e => errs.push(e.message));
 await p.goto('http://localhost:8080/');
-await p.evaluate(([d, posts]) => { localStorage.clear(); localStorage.setItem('kintore:data', d); localStorage.setItem('kintore:posts', posts); },
-  [readFileSync('/home/user/kintorekiroku-data/data.json', 'utf8'), readFileSync('/home/user/kintorekiroku-data/posts.json', 'utf8')]);
+await seedDemo(p);
 await p.reload(); await p.waitForTimeout(1200);
 let n = 0; const shot = async (name, full) => { await p.waitForTimeout(350); await p.screenshot({ path: `${out}/${String(++n).padStart(2, '0')}-${name}.png`, fullPage: !!full }); };
 const tryDo = async f => { try { await f(); } catch (e) { console.log('skip', e.message.split('\n')[0]); } };
