@@ -28,12 +28,17 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 /** Fresh phone-sized page. `data` → kintore:data, `extra` → other localStorage keys. GitHub API is stubbed. */
-async function open({ data, extra = {}, github } = {}) {
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
+async function open({ data, extra = {}, github, timezoneId } = {}) {
+  const context = await browser.newContext({ timezoneId, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const api = { puts: [], fail: false, posts: null, remote: null };
   await context.route('https://api.github.com/**', route => {
     const req = route.request();
     if (api.fail) return route.fulfill({ status: 500, body: '{}' });
+    if (req.url().endsWith('plan.json')) {
+      return api.plan
+        ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: Buffer.from(JSON.stringify(api.plan)).toString('base64') }) })
+        : route.fulfill({ status: 404, body: '{}' });
+    }
     if (req.url().endsWith('posts.json')) {
       return api.posts
         ? route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ content: Buffer.from(JSON.stringify(api.posts)).toString('base64') }) })
@@ -65,6 +70,17 @@ async function open({ data, extra = {}, github } = {}) {
   return { page, api, errors, close: () => context.close() };
 }
 
+// Existing menu, prefill and line tests exercise the user's manual selection for today.
+function openManual({ data, extra, github } = {}) {
+  return open({ data, github, extra: { 'kintore:manual': localDate(new Date()), ...extra } });
+}
+
+const manage = async page => {
+  await settings(page);
+  await page.getByRole('button', { name: '種目・テンプレート管理' }).click();
+};
+const historySheet = page => page.getByRole('button', { name: /過去のやり取り/ }).click();
+
 const stored = page => page.evaluate(() => JSON.parse(localStorage.getItem('kintore:data')));
 const press = (page, text) => page.locator('.press').getByRole('button', { name: text, exact: true });
 const complete = page => page.locator('.press .go').filter({ hasText: /^\d+セット目を完了$/ }).click();
@@ -83,7 +99,8 @@ async function startLight(page) {
 }
 
 async function home(page) {
-  if (await page.locator('.tabs').isVisible()) await tab(page, 'ホーム').click();
+  if (await sheet(page).count()) await closeSheet(page);
+  if (await page.locator('.tabs').isVisible()) await tab(page, '今日').click();
   else await press(page, 'ホーム').click();
   await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
 }
@@ -106,7 +123,7 @@ async function leaveTraining(page) {
 async function principles(page) {
   assert.deepEqual(await page.$$eval('button, a[href], select, input, textarea, [role=slider]', elements =>
     elements.filter(element => !element.closest('.press, dialog.sheet, .slab, .tabs, #toast button') &&
-      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv, .see .cal .g button, .see .record-tools'))
+      !element.closest('.see .ln, .see .rec, .see .ex, .see .pill, .see .back, .see .sets .r.done, .see .hist .r, .see .seg, .see .day, .see .bl, .see .big input, .see .tr-top .prog, .see .tr-top .end, .see .card, .see .tw .src, .see .xc, .see .dc, .see .rest, .see .cal .mv, .see .cal .g button, .see .record-tools, .see .coach-link, .see .feedback button'))
       .map(element => element.outerHTML)), []);
   const size = await page.evaluate(() => {
     const tabs = document.querySelector('.tabs');
@@ -154,7 +171,7 @@ async function backTo(page, mode) {
 }
 
 test('paper/slab principles hold on both phone sizes, modes, editors and open sheets', async () => {
-  const { page, errors, close } = await open({ data: fixture(), extra: {
+  const { page, errors, close } = await openManual({ data: fixture(), extra: {
     'kintore:posts': [{ id: 'p1', at: '2099-01-01', kind: 'reading', text: '読み物',
       source: { title: '出典', url: 'https://example.com' } }]
   } });
@@ -175,17 +192,19 @@ test('paper/slab principles hold on both phone sizes, modes, editors and open sh
     assert.equal(await page.getAttribute('.app', 'data-mode'), 'train');
     await principles(page);
     await leaveTraining(page);
-    await tab(page, '記録').click();
+    await tab(page, '進捗').click();
     await page.locator('.seg [data-view=analysis]').click();
     await principles(page);
     await page.locator('.xc').first().click();
     await principles(page);
-    await page.getByRole('button', { name: '‹ 記録', exact: true }).click();
+    await page.getByRole('button', { name: '‹ 進捗', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'records');
     await tab(page, 'コーチ').click();
     await principles(page);
+    await historySheet(page);
     assert.ok(await page.locator('.tl').getByRole('link', { name: '出典 example.com' }).isVisible());
-    await tab(page, '種目').click();
+    await closeSheet(page);
+    await manage(page);
     await principles(page);
     for (const text of ['＋ 新しい種目', '＋ テンプレート']) {
       await page.getByRole('button', { name: text, exact: true }).click();
@@ -215,7 +234,7 @@ test('paper/slab principles hold on both phone sizes, modes, editors and open sh
 });
 test('today lines follow menuExercises and line, including custom and template selection', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   const today = localDate(new Date());
   async function check(menu) {
     const ids = menuExercises(data, menu, today);
@@ -258,7 +277,7 @@ test('picker drafts replace checks, disable empty menus and discard changes when
   data.exercises[3].archived = true;
   data.templates.push({ id: 't2', name: '体幹の日', exerciseIds: ['e3'], sets: 2 });
   const menu = { kind: 'custom', exerciseIds: ['e2', 'e1'] };
-  const { page, errors, close } = await open({ data, extra: { 'kintore:menu': menu } });
+  const { page, errors, close } = await openManual({ data, extra: { 'kintore:menu': menu } });
   const before = await page.evaluate(() => localStorage.getItem('kintore:menu'));
   await pill(page, '種目を変える').click();
   assert.equal(await sheet(page).getAttribute('aria-label'), '今日の種目');
@@ -303,7 +322,7 @@ test('picker drafts replace checks, disable empty menus and discard changes when
 
 test('picker creates an exercise at the end of the home menu and editor cancel changes nothing', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e2', 'e1'] }
   } });
   await pill(page, '種目を変える').click();
@@ -334,17 +353,17 @@ test('picker creates an exercise at the end of the home menu and editor cancel c
 });
 
 test('home exercise rows open detail and return home through the button and history', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   assert.equal(await page.locator('.head .pill svg[aria-hidden=true]').count(), 1);
   for (const historyBack of [false, true]) {
     await page.locator('.ln[data-exercise-id=e1]').click();
     assert.equal(await page.getAttribute('.app', 'data-mode'), 'detail');
     assert.equal(await page.textContent('.exname'), '腕立て伏せ');
-    assert.equal(await tab(page, '記録').getAttribute('aria-current'), 'page');
+    assert.equal(await tab(page, '進捗').getAttribute('aria-current'), 'page');
     await principles(page);
     if (historyBack) await backTo(page, 'today');
     else {
-      await page.getByRole('button', { name: '‹ ホーム', exact: true }).click();
+      await page.getByRole('button', { name: '‹ 今日', exact: true }).click();
       await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
     }
   }
@@ -353,7 +372,7 @@ test('home exercise rows open detail and return home through the button and hist
 });
 
 test('light choice persists today, can be turned off and expires the next day', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   const today = localDate(new Date());
   await page.clock.install({ time: new Date(today + 'T12:00:00') });
   await pill(page, '種目を変える').click();
@@ -401,7 +420,7 @@ test('previous short is vermilion; base and up use the small word treatment', as
       { exerciseId: 'e1', reps: 14 }, { exerciseId: 'e2', reps: 20, bandId: 'r' }
     ] }
   ];
-  const { page, close } = await open({ data, extra: {
+  const { page, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1', 'e2', 'e3'] }
   } });
   assert.equal(await page.locator('.ln[data-exercise-id=e1] .carry').count(), 1);
@@ -415,9 +434,9 @@ test('previous short is vermilion; base and up use the small word treatment', as
   await close();
 });
 
-test('horizontal swipes move between the five tabs and the exercises in training', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
-  const order = ['today', 'records', 'coach', 'exercises', 'settings'];
+test('horizontal swipes move between the four tabs and the exercises in training', async () => {
+  const { page, errors, close } = await openManual({ data: fixture() });
+  const order = ['today', 'records', 'coach', 'settings'];
   const mode = () => page.getAttribute('.app', 'data-mode');
   await swipe(page, 100);
   assert.equal(await mode(), 'today');
@@ -434,7 +453,7 @@ test('horizontal swipes move between the five tabs and the exercises in training
     await page.waitForFunction(m => document.querySelector('.app').dataset.mode === m, next);
   }
   assert.equal(await page.evaluate(() => window.history.state?.depth ?? 0), 0);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc').first().click();
   const name = await page.textContent('.exname');
@@ -460,7 +479,7 @@ test('horizontal swipes move between the five tabs and the exercises in training
   await close();
 });
 test('training home preserves exercise, set, input and rest for resume', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await page.clock.install();
   await press(page, '始める').click();
   await press(page, '次 ▶').click();
@@ -485,18 +504,22 @@ test('training home preserves exercise, set, input and rest for resume', async (
 });
 
 test('tabs use one history level and mark the current destination', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   const initial = await page.evaluate(() => window.history.length);
-  assert.deepEqual(await page.locator('.tabs button').allTextContents(), ['ホーム', '記録', 'コーチ', '種目', '設定']);
-  assert.equal(await page.locator('.tabs svg[aria-hidden=true]').count(), 5);
-  for (const [name, mode] of [['記録', 'records'], ['コーチ', 'coach'], ['種目', 'exercises'], ['設定', 'settings'], ['設定', 'settings'], ['記録', 'records']]) {
+  assert.deepEqual(await page.locator('.tabs button').allTextContents(), ['今日', '進捗', 'コーチ', '設定']);
+  assert.equal(await page.locator('.tabs svg[aria-hidden=true]').count(), 4);
+  for (const [name, mode] of [['進捗', 'records'], ['コーチ', 'coach'], ['設定', 'settings'], ['設定', 'settings'], ['進捗', 'records']]) {
     await tab(page, name).click();
     assert.equal(await page.getAttribute('.app', 'data-mode'), mode);
     assert.equal(await page.locator('.tabs [aria-current=page]').textContent(), name);
     assert.equal(await page.evaluate(() => window.history.length), initial + 1);
   }
+  await manage(page);
+  assert.equal(await page.getAttribute('.app', 'data-mode'), 'exercises');
+  assert.equal(await tab(page, '設定').getAttribute('aria-current'), 'page');
+  await backTo(page, 'settings');
   await backTo(page, 'today');
-  assert.equal(await tab(page, 'ホーム').getAttribute('aria-current'), 'page');
+  assert.equal(await tab(page, '今日').getAttribute('aria-current'), 'page');
   await press(page, '始める').click();
   await press(page, 'メモ').click();
   await page.evaluate(() => window.history.back());
@@ -514,12 +537,12 @@ test('tabs use one history level and mark the current destination', async () => 
 });
 
 test('back first closes a sheet on home, records and settings', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await pill(page, '種目を変える').click();
   await page.evaluate(() => window.history.back());
   await page.waitForFunction(() => document.querySelectorAll('dialog[open]').length === 0);
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'today');
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   await page.evaluate(() => window.history.back());
@@ -540,7 +563,7 @@ test('back first closes a sheet on home, records and settings', async () => {
 });
 test('home quick actions open their sheets and light start uses one set per exercise', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   assert.equal(await page.locator('.press .sub').count(), 0);
   assert.equal(await page.getByRole('button', { name: '今日の調整', exact: true }).count(), 0);
   for (const name of ['今日は休む', '体重を記録']) {
@@ -590,7 +613,7 @@ test('home shows seven week cells and today’s completed sets', async () => {
 test('home draws miniature lines from eight actual first sets at the current load', async () => {
   const data = fixture();
   const today = localDate(new Date());
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   for (const id of menuExercises(data, { kind: 'same' }, today)) {
     const entries = setHistory(data, id);
     const points = entries.filter(point => point.load === entries.at(-1).load).slice(-8);
@@ -609,7 +632,7 @@ test('home draws miniature lines from eight actual first sets at the current loa
 });
 
 test('first use adds an exercise without creating a session; an empty menu opens the picker', async () => {
-  const { page, errors, close } = await open();
+  const { page, errors, close } = await openManual();
   assert.equal(await page.textContent('.welcome-art h1'), '3種目×1セット');
   await press(page, '＋ 新しい種目').click();
   await page.getByLabel('名前', { exact: true }).fill('腕立て伏せ');
@@ -705,6 +728,7 @@ test('GitHub: changes are pushed, failures retried, coach posts shown', async ()
   await page.reload();
   await page.waitForFunction(() => localStorage.getItem('kintore:posts')?.includes('1セット目だけ狙えば十分'));
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw .t').textContent(), '1セット目だけ狙えば十分。');
   assert.equal(await page.locator('.tw .q').textContent(), '肩が重い');
   await home(page);
@@ -753,9 +777,10 @@ test('home leaves coach posts unread; the coach timeline labels the same post', 
   } });
   assert.equal(await page.locator('.feed .post').count(), 0);
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:seen')), null);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:seen')), null);
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw .who').evaluate(node => node.firstChild.textContent), 'コーチ');
   assert.equal(await page.locator('.tw .tag').textContent(), '返信');
   assert.equal(await page.locator('.tw .t').textContent(), '肩を休める。');
@@ -766,7 +791,7 @@ test('home leaves coach posts unread; the coach timeline labels the same post', 
 
 test('counter starts at the actual previous value, steps, clamps and waits for completion to judge', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   await page.evaluate(() => {
     window.vibrations = [];
     navigator.vibrate = value => { window.vibrations.push(value); return true; };
@@ -819,7 +844,7 @@ test('counter starts at the actual previous value, steps, clamps and waits for c
 
 test('time counter starts at previous seconds, steps by five and clamps without an early verdict', async () => {
   const data = fixture();
-  const { page, close } = await open({ data, extra: {
+  const { page, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e3'] }
   } });
   await press(page, '始める').click();
@@ -846,7 +871,7 @@ test('time counter starts at previous seconds, steps by five and clamps without 
 });
 
 test('counter long press repeats after 400ms and stops on release, exit and cancel', async () => {
-  const { page, close } = await open({ data: fixture() });
+  const { page, close } = await openManual({ data: fixture() });
   await page.clock.install();
   await press(page, '始める').click();
   const number = page.locator('.counter .num');
@@ -887,7 +912,7 @@ test('counter long press repeats after 400ms and stops on release, exit and canc
 test('a first set without a line keeps its previous prefill and has no line feedback', async () => {
   const data = fixture();
   data.sessions = [];
-  const { page, close } = await open({ data, extra: {
+  const { page, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] }
   } });
   await press(page, '始める').click();
@@ -896,14 +921,15 @@ test('a first set without a line keeps its previous prefill and has no line feed
   await close();
 });
 
-test('settings has its original sections without exercise, template or bottom navigation controls', async () => {
+test('settings retains its sections and opens exercise management with no extra bottom controls', async () => {
   const { page, close } = await open({ data: fixture() });
   await page.setViewportSize({ width: 360, height: 640 });
   await settings(page);
   assert.deepEqual(await page.locator('.see > section > h2').allTextContents(),
-    ['一般', 'バンド', 'バックアップ', 'GitHub 保存', 'AIに相談']);
+    ['コーチ設定', '一般', 'バンド', 'バックアップ', 'GitHub 保存', 'AIに相談']);
   assert.equal(await page.locator('.press button').count(), 0);
   assert.equal(await page.locator('.nav').count(), 0);
+  assert.equal(await page.getByRole('button', { name: '種目・テンプレート管理' }).count(), 1);
   assert.equal(await page.getByRole('button', { name: '＋ バンド', exact: true }).count(), 1);
   await principles(page);
   await close();
@@ -911,8 +937,8 @@ test('settings has its original sections without exercise, template or bottom na
 
 test('exercise rows open editors; saving and cancelling return to exercises', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
-  await tab(page, '種目').click();
+  const { page, errors, close } = await openManual({ data });
+  await manage(page);
   assert.equal(await page.textContent('.h1'), '種目');
   assert.deepEqual(await page.locator('.group').allTextContents(), ['胸', '背中', '体幹']);
   assert.equal(await page.locator('.ex[data-exercise-id=e1] small').textContent(), '自重');
@@ -951,7 +977,7 @@ test('exercise ordering, confirmed deletion and restore preserve past records', 
   const data = fixture();
   data.exercises[3].archived = true;
   const { page, errors, close } = await open({ data });
-  await tab(page, '種目').click();
+  await manage(page);
   assert.equal(await page.getByRole('button', { name: 'アーカイブ済みを表示', exact: true }).count(), 0);
   assert.equal(await page.locator('.restore[data-exercise-id=e4]').count(), 1);
   await page.locator('.restore[data-exercise-id=e4] .pill').click();
@@ -982,7 +1008,7 @@ test('exercise ordering, confirmed deletion and restore preserve past records', 
 
 test('complete immediately saves, shows first-set verdict and rest bar, then summary', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   await page.clock.install();
   await page.evaluate(() => {
     window.vibrations = [];
@@ -1064,7 +1090,7 @@ test('complete immediately saves, shows first-set verdict and rest bar, then sum
 
 test('memo has only notes and coach opt-in; the exercise list adds and switches stages', async () => {
   const data = fixture();
-  const { page, close } = await open({ data, extra: {
+  const { page, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] }
   } });
   await press(page, '始める').click();
@@ -1106,7 +1132,7 @@ test('memo has only notes and coach opt-in; the exercise list adds and switches 
 test('light mode and weight controls fit the small viewport, including rest and summary', async () => {
   const data = fixture();
   data.exercises.push({ id: 'weight', name: 'ダンベル', type: 'weight', part: '腕', nextId: null, archived: false });
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['weight'] }
   } });
   await page.setViewportSize({ width: 360, height: 640 });
@@ -1131,10 +1157,10 @@ test('light mode and weight controls fit the small viewport, including rest and 
 test('records list, actual daily chart, stats, load colors and twelve-week heat follow stored sets', async () => {
   const data = fixture();
   data.sessions[2].light = true;
-  const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  const { page, errors, close } = await openManual({ data });
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
-  assert.equal(await page.textContent('.h1'), '記録');
+  assert.equal(await page.textContent('.h1'), '進捗');
   const recorded = new Set(data.sessions.flatMap(session => session.sets.map(set => set.exerciseId)));
   assert.deepEqual(await page.locator('.xc').evaluateAll(rows => rows.map(row => row.dataset.exerciseId)),
     [...data.exercises.filter(ex => recorded.has(ex.id)).map(ex => ex.id), 'body']);
@@ -1178,7 +1204,7 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
       32 + (new Date(point.date + 'T12:00:00').getTime() - first) / (last - first) * 280;
     assert.equal(await page.getAttribute('.app', 'data-mode'), 'detail');
     assert.equal(await page.textContent('.exname'), ex.name);
-    assert.equal(await tab(page, '記録').getAttribute('aria-current'), 'page');
+    assert.equal(await tab(page, '進捗').getAttribute('aria-current'), 'page');
     assert.equal(await page.locator('.chart').getAttribute('viewBox'), '0 0 316 175');
     assert.equal(await page.locator('.rhythm').count(), 0);
     const circles = await page.locator('.chart circle.first').evaluateAll(nodes =>
@@ -1236,7 +1262,7 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
       assert.match(await page.locator('.chart').textContent(), /黒へ/);
     }
     await principles(page);
-    await page.getByRole('button', { name: '‹ 記録', exact: true }).click();
+    await page.getByRole('button', { name: '‹ 進捗', exact: true }).click();
     await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'records');
   }
   await backTo(page, 'today');
@@ -1246,7 +1272,7 @@ test('records list, actual daily chart, stats, load colors and twelve-week heat 
 test('body item shows daily points, seven-day average and four-week difference', async () => {
   const data = fixture();
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   const today = localDate(new Date());
   const previous = new Date(today + 'T12:00:00');
@@ -1280,9 +1306,9 @@ test('one actual first set is drawn as a point and has no miniature line', async
   const data = fixture();
   data.sessions = [data.sessions[0]];
   data.body = [];
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   assert.equal(await page.locator('.ln[data-exercise-id=e1] .mini path').count(), 0);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   const card = page.locator('.xc[data-exercise-id=e1]');
   assert.equal(await card.locator('.spark').count(), 0);
@@ -1301,22 +1327,24 @@ test('records empty state keeps its explanation while unread posts belong to the
   data.sessions = [];
   data.body = [];
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
-  assert.equal(await page.textContent('.h1'), '記録');
+  assert.equal(await page.textContent('.h1'), '進捗');
   assert.equal(await page.textContent('.empty b'), 'まだ記録がありません');
   assert.equal(await page.locator('.empty p').count(), 0);
   assert.equal(await page.locator('.rec, .heat, .stat, .see .pill').count(), 0);
   await page.evaluate(() => localStorage.setItem('kintore:posts', JSON.stringify([
     { id: 'unread', at: '2099-01-01', kind: 'finding', text: '新しい発見' }
   ])));
-  await tab(page, '種目').click();
-  await tab(page, '記録').click();
+  await manage(page);
+  await tab(page, '進捗').click();
   assert.equal(await page.locator('.see .pill').count(), 0);
   assert.equal(await tab(page, 'コーチ').locator('.badge').textContent(), '1');
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw .t').textContent(), '新しい発見');
-  await tab(page, '記録').click();
+  await closeSheet(page);
+  await tab(page, '進捗').click();
   assert.equal(await page.locator('.see .pill').count(), 0);
   assert.equal(await tab(page, 'コーチ').locator('.badge').count(), 0);
   await principles(page);
@@ -1328,7 +1356,7 @@ test('day sheets edit sets and notes, delete and undo sets, and confirm session 
   const data = fixture();
   const date = data.sessions.at(-1).date;
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
     await page.setViewportSize(size);
@@ -1379,6 +1407,7 @@ test('coach timeline shows the same posts in time order and marks them read', as
   const { page, errors, close } = await open({ data, extra: { 'kintore:posts': posts } });
   assert.equal(await tab(page, 'コーチ').locator('.badge').textContent(), '3');
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.deepEqual(await page.locator('.tw .t').allTextContents(), ['読み物', '返事', '発見']);
   assert.equal(await page.locator('.tw .q').textContent(), 'メモ');
   const source = page.locator('.tw .src');
@@ -1395,6 +1424,7 @@ test('coach timeline shows the same posts in time order and marks them read', as
   await principles(page);
   await home(page);
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw.unread').count(), 0);
   await home(page);
   assert.equal(await page.locator('.feed > .k').textContent(), '今週');
@@ -1405,12 +1435,12 @@ test('coach timeline shows the same posts in time order and marks them read', as
 
 test('time training table labels seconds and tracks the current value', async () => {
   const data = fixture();
-  const { page, close } = await open({ data, extra: {
+  const { page, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e3'] }
   } });
   await press(page, '始める').click();
   assert.deepEqual(await page.locator('.sets .hd span').allTextContents(),
-    ['セット', '前回(秒)', '今日(秒)', '']);
+    ['セット', '前回(秒)', '目安', '今回(秒)', '']);
   assert.equal(await page.locator('.sets .cur .td').textContent(),
     await page.locator('.counter .num').textContent());
   await press(page, 'プランク 5秒増やす').click();
@@ -1426,7 +1456,7 @@ test('time training table labels seconds and tracks the current value', async ()
 test('planned table uses the previous set number and only adds an explicit fourth set', async () => {
   const data = fixture();
   const previous = data.sessions.at(-1).sets.filter(set => set.exerciseId === 'e1');
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'template', templateId: 't1' }
   } });
   await page.clock.install();
@@ -1463,7 +1493,7 @@ test('planned table uses the previous set number and only adds an explicit fourt
 
 test('done rows edit during rest, delete without confirmation and undo in place for four seconds', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   const time = new Date(localDate(new Date()) + 'T12:00:00');
   await page.clock.install({ time });
   // install() keeps time running; pause before the toast is scheduled.
@@ -1515,7 +1545,7 @@ test('records day rows edit in the same sheet, restore positions and expire inli
   const date = data.sessions.at(-1).date;
   const { page, errors, close } = await open({ data });
   await page.clock.install();
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e1]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
@@ -1562,7 +1592,7 @@ test('deleting the only set removes the empty session and undo restores its posi
   data.sessions.at(-1).sets = [data.sessions.at(-1).sets[0]];
   const original = structuredClone(data.sessions);
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e1]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
@@ -1580,7 +1610,7 @@ test('deleting the only set removes the empty session and undo restores its posi
 test('band and weight edits save loads and history groups values by load', async () => {
   const data = fixture();
   const date = data.sessions.at(-1).date;
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e2'] }
   } });
   await press(page, '始める').click();
@@ -1593,7 +1623,7 @@ test('band and weight edits save loads and history groups values by load', async
   await page.waitForFunction(() => !window.history.state?.sheet);
   assert.equal((await stored(page)).sessions.at(-1).sets[0].bandId, 'r');
   await leaveTraining(page);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=e2]').click();
   await page.locator('.hist .r[data-date="' + date + '"]').click();
@@ -1615,7 +1645,7 @@ test('band and weight edits save loads and history groups values by load', async
   weightData.sessions.forEach(session => {
     session.sets.filter(set => set.exerciseId === 'e1').forEach(set => { set.kg = 5; });
   });
-  const weight = await open({ data: weightData, extra: {
+  const weight = await openManual({ data: weightData, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] }
   } });
   await press(weight.page, '始める').click();
@@ -1637,7 +1667,7 @@ test('up suggests the next band without changing the load and compares completed
       set.bandId = 'r';
       set.reps = index === 0 ? 20 : 12;
     });
-    const { page, errors, close } = await open({ data, extra: {
+    const { page, errors, close } = await openManual({ data, extra: {
       'kintore:menu': { kind: 'custom', exerciseIds: ['e2'] }
     } });
     await page.clock.install();
@@ -1680,7 +1710,7 @@ test('changing the first-set load gives a new-load result and is excluded from b
       set.reps = up ? 20 : 15;
     });
     const previousCount = clearCount(data, 'e2');
-    const { page, errors, close } = await open({ data, extra: {
+    const { page, errors, close } = await openManual({ data, extra: {
       'kintore:menu': { kind: 'custom', exerciseIds: ['e2'] }
     } });
     await page.clock.install();
@@ -1705,7 +1735,7 @@ test('changing the first-set load gives a new-load result and is excluded from b
     assert.equal(await page.locator('.sumrow').count(), 1);
     await press(page, 'ホームへ').click();
     await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
-    await tab(page, '記録').click();
+    await tab(page, '進捗').click();
     await page.locator('.seg [data-view=analysis]').click();
     await page.locator('.xc[data-exercise-id=e2]').click();
     const today = localDate(new Date());
@@ -1716,7 +1746,7 @@ test('changing the first-set load gives a new-load result and is excluded from b
 });
 test('a short first-set verdict shows the next-day line instead of a carry-forward message', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   await page.clock.install();
   await press(page, '始める').click();
   await press(page, '腕立て伏せ 1回減らす').click();
@@ -1733,7 +1763,7 @@ test('a short first-set verdict shows the next-day line instead of a carry-forwa
 });
 
 test('reload restores exercise, unfinished input, completed sets, notes and the remaining rest', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await page.clock.install({ time: new Date(localDate(new Date()) + 'T12:00:00') });
   await press(page, '始める').click();
   await press(page, '次 ▶').click();
@@ -1791,7 +1821,7 @@ test('reload restores exercise, unfinished input, completed sets, notes and the 
 });
 
 test('a training checkpoint from another day is discarded on startup', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await press(page, '始める').click();
   await page.evaluate(() => {
     const checkpoint = JSON.parse(localStorage.getItem('kintore:training'));
@@ -1813,7 +1843,7 @@ test('a training checkpoint from another day is discarded on startup', async () 
 
 test('a failed complete keeps the set count, counter and rest unchanged and can be retried', async () => {
   for (const duringRest of [false, true]) {
-    const { page, errors, close } = await open({ data: fixture() });
+    const { page, errors, close } = await openManual({ data: fixture() });
     await page.clock.install();
     await press(page, '始める').click();
     if (duringRest) await complete(page);
@@ -1852,14 +1882,14 @@ test('a failed complete keeps the set count, counter and rest unchanged and can 
 test('failed set edits and deletions keep the current sheet and saved record until retry', async () => {
   for (const context of ['training', 'records']) {
     const data = fixture();
-    const { page, errors, close } = await open({ data });
+    const { page, errors, close } = await openManual({ data });
     await page.clock.install();
     if (context === 'training') {
       await press(page, '始める').click();
       await complete(page);
       await page.locator('.sets .done').click();
     } else {
-      await tab(page, '記録').click();
+      await tab(page, '進捗').click();
       await page.locator('.seg [data-view=analysis]').click();
       await page.locator('.xc[data-exercise-id=e1]').click();
       await page.locator('.hist .r').first().click();
@@ -1898,7 +1928,7 @@ test('failed set edits and deletions keep the current sheet and saved record unt
   }
 });
 test('direct counters select all, clamp on Enter, commit on blur and cancel on Escape', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await press(page, '始める').click();
   const original = await page.locator('.counter .num').textContent();
   await page.locator('.counter .num').click();
@@ -1955,7 +1985,7 @@ test('direct counters select all, clamp on Enter, commit on blur and cancel on E
 test('weight direct input accepts decimals, rounds and clamps without losing the complete click', async () => {
   const data = fixture();
   data.exercises.push({ id: 'ew', name: 'ダンベル', type: 'weight', part: '腕', nextId: null, archived: false });
-  const { page, errors, close } = await open({ data,
+  const { page, errors, close } = await openManual({ data,
     extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['ew'] } } });
   await press(page, '始める').click();
   await page.locator('.stepper .num').click();
@@ -1985,7 +2015,7 @@ test('by-day records include training, light, rest and body-only dates and remem
   bodyOnly.kg = 67.83;
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 360, height: 760 });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   assert.equal(await pill(page, '日付から探す').count(), 0);
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   const expected = [...new Set([...data.sessions.map(s => s.date),
@@ -2011,7 +2041,7 @@ test('by-day records include training, light, rest and body-only dates and remem
   await closeSheet(page);
   await principles(page);
   await page.reload();
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   assert.equal(await page.locator('.seg .on').textContent(), '履歴');
   assert.equal(await page.locator('.dc, .rest').count(), expected.length);
   await page.locator('.seg').getByRole('button', { name: '分析', exact: true }).click();
@@ -2024,7 +2054,7 @@ test('past-day entry creates no empty session and adds, edits and repeats sets o
   const data = fixture();
   data.sessions = [];
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   const yesterday = new Date();
@@ -2065,7 +2095,7 @@ test('failed past-day additions keep the picker open and create no session', asy
   const data = fixture();
   data.sessions = [];
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   await pill(page, '＋ 過去の日').click();
   await sheet(page).getByRole('button', { name: '決定', exact: true }).click();
@@ -2094,7 +2124,7 @@ test('body rows fill the paper, edit kg while retaining waist, delete without co
   const latest = data.body.at(-1);
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 360, height: 760 });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   await page.locator('.xc[data-exercise-id=body]').click();
   assert.deepEqual(await page.locator('.bl').evaluateAll(rows => rows.map(row => row.dataset.date)),
@@ -2138,7 +2168,7 @@ test('body rows fill the paper, edit kg while retaining waist, delete without co
 });
 test('summary shows each exercise and its actual previous sets, PR badges and first-time copy', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data,
+  const { page, errors, close } = await openManual({ data,
     extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e1', 'e4'] } } });
   await press(page, '始める').click();
   await page.locator('.counter .num').click();
@@ -2170,7 +2200,7 @@ test('summary compares totals only when the set count and the load match the pre
     const data = fixture();
     data.sessions = [{ id: 'old', date: '2026-01-05', light: false, note: '',
       sets: [10, 8, 6].map(reps => ({ exerciseId: 'e1', reps })) }];
-    const { page, errors, close } = await open({ data,
+    const { page, errors, close } = await openManual({ data,
       extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] } } });
     await press(page, '始める').click();
     await page.locator('.counter .num').click();
@@ -2192,7 +2222,7 @@ test('summary compares totals only when the set count and the load match the pre
 
 test('top finish counts remaining work from every exercise and saves only completed sets', async () => {
   for (const index of [0, 1, 2]) {
-    const { page, errors, close } = await open({ data: fixture() });
+    const { page, errors, close } = await openManual({ data: fixture() });
     await page.clock.install();
     await press(page, '始める').click();
     await page.locator('.tr-top .end').click();
@@ -2228,7 +2258,7 @@ test('top finish counts remaining work from every exercise and saves only comple
 
 test('finishing before any set creates no session', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   await press(page, '始める').click();
   await finishTraining(page);
   assert.deepEqual((await stored(page)).sessions, data.sessions);
@@ -2241,7 +2271,7 @@ test('finishing before any set creates no session', async () => {
 });
 
 test('exercise list jumps, shows completion and adds at the end; all planned work finishes directly', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await startLight(page);
   await complete(page);
   await press(page, '休憩を終える').click();
@@ -2289,7 +2319,7 @@ test('instant PR requires more than the same-load maximum and shares the BREAK a
       { exerciseId: 'e2', reps: 12, bandId: 'r' },
       { exerciseId: 'e2', reps: 18, bandId: 'r' }
     ] }];
-    const { page, errors, close } = await open({ data,
+    const { page, errors, close } = await openManual({ data,
       extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e2'] } } });
     await page.clock.install();
     await page.evaluate(() => {
@@ -2330,7 +2360,7 @@ test('later sets can set a PR and must also beat completed sets from today', asy
     { exerciseId: 'e2', reps: 12, bandId: 'r' },
     { exerciseId: 'e2', reps: 18, bandId: 'r' }
   ] }];
-  const { page, errors, close } = await open({ data,
+  const { page, errors, close } = await openManual({ data,
     extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e2'] } } });
   await page.clock.install();
   await press(page, '始める').click();
@@ -2370,17 +2400,18 @@ test('coach timeline merges posts, own writing and sent training memos as actual
   data.sessions.at(-3).toCoach = true;
   const posts = [
     { id: 'reading', at: '2026-10-21T07:23:00+09:00', kind: 'reading', text: '読む記事' },
-    { id: 'reply', at: '2026-10-20T23:00:00Z', kind: 'reply', text: '相談への返信', quote: '引用した相談' },
+    { id: 'reply', at: '2026-10-20T23:00:00Z', kind: 'reply', ref: [data.sessions.at(-1).id], text: '相談への返信', quote: '引用した相談' },
     { id: 'weekly', at: '2026-10-19', kind: 'weekly', text: '今週のまとめ' },
     { id: 'finding', at: '2026-10-18', kind: 'finding', text: '気付いたこと' }
   ];
-  const { page, errors, close } = await open({ github: { owner: 'me', repo: 'data', token: 't' }, data, extra: { 'kintore:posts': posts } });
+  const { page, errors, close } = await open({ timezoneId: 'UTC', github: { owner: 'me', repo: 'data', token: 't' }, data, extra: { 'kintore:posts': posts } });
   await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
   await tab(page, 'コーチ').click();
   assert.equal(await page.locator('.see.list .h1').textContent(), 'コーチ');
+  await historySheet(page);
   assert.deepEqual(await page.locator('.tw .t').allTextContents(),
     ['自分の相談', '送ったメモ', '相談への返信', '読む記事', '今週のまとめ', '気付いたこと']);
-  assert.deepEqual(await page.locator('.tw .av').allTextContents(), ['私', '私', '', '', '', '']);
+  assert.deepEqual(await page.locator('.tw .av').allTextContents(), ['自分', '自分', '', '', '', '']);
   assert.equal(await page.locator('.tw .av.me').count(), 2);
   assert.equal(await page.locator('.tw .av.mark svg').count(), 4);
   assert.deepEqual(await page.locator('.tw .who').evaluateAll(nodes =>
@@ -2426,6 +2457,7 @@ test('coach writing trims, prepends and persists messages without sending whites
   assert.equal(messages[0].at, now.toISOString());
   assert.equal(messages[0].text, '次の種目を相談したい');
   assert.deepEqual(messages[1], data.messages[0]);
+  await historySheet(page);
   assert.equal(await page.locator('.tw .t').first().textContent(), messages[0].text);
   assert.equal(await page.locator('.tw .who small').first().textContent(), 'いま');
   assert.equal(await input.inputValue(), '');
@@ -2434,6 +2466,7 @@ test('coach writing trims, prepends and persists messages without sending whites
   await page.reload();
   await tab(page, 'コーチ').click();
   assert.deepEqual((await stored(page)).messages, messages);
+  await historySheet(page);
   assert.equal(await page.locator('.tw .t').first().textContent(), messages[0].text);
   assert.deepEqual(errors, []);
   await close();
@@ -2445,7 +2478,7 @@ test('home card previews the newest unread coach post and opens the coach tab', 
     { id: 'newest', at: '2026-10-21T07:23:00Z', kind: 'reading', text: '新しい読み物' },
     { id: 'seen', at: '2026-10-21T09:00:00Z', kind: 'finding', text: '読んだ発見' }
   ];
-  const { page, errors, close } = await open({ data: fixture(), extra: {
+  const { page, errors, close } = await open({ timezoneId: 'UTC', data: fixture(), extra: {
     'kintore:posts': posts, 'kintore:seen': ['seen']
   } });
   await page.clock.install({ time: new Date('2026-10-21T12:00:00Z') });
@@ -2464,11 +2497,13 @@ test('home card previews the newest unread coach post and opens the coach tab', 
   await page.locator('.card').click();
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'coach');
   assert.equal(await tab(page, 'コーチ').getAttribute('aria-current'), 'page');
+  await historySheet(page);
   assert.equal(await page.locator('.tw.unread').count(), 2);
   assert.equal(await tab(page, 'コーチ').locator('.badge').count(), 0);
   await home(page);
   assert.equal(await page.locator('.card').count(), 0);
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw.unread').count(), 0);
   await page.reload();
   assert.equal(await page.locator('.card, .tabs .badge').count(), 0);
@@ -2485,12 +2520,14 @@ test('coming back to the app fetches new coach posts without reopening it', asyn
   api.posts = [{ id: 'later', at: now.toISOString(), kind: 'reply', text: 'あとで届いた返信', quote: 'q' }];
   await page.clock.setFixedTime(new Date(now.getTime() + 120000));
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => document.querySelector('.coach-link b'));
+  await historySheet(page);
   await page.waitForFunction(() => document.querySelector('.tw .t')?.textContent === 'あとで届いた返信');
   assert.deepEqual(errors, []);
   await close();
 });
 
-test('coach waiting note uses the next morning and disappears when fetched coach posts are newer', async () => {
+test('coach waiting note uses the next morning and disappears when a fetched reply references the message', async () => {
   const data = fixture();
   const now = new Date();
   now.setHours(6, 0, 0, 0);
@@ -2500,23 +2537,29 @@ test('coach waiting note uses the next morning and disappears when fetched coach
   await page.clock.install({ time: now });
   await page.reload();
   await tab(page, 'コーチ').click();
-  assert.equal(await page.locator('.note').textContent(), '返事は今日の朝 7:22 ごろ届きます');
+  await historySheet(page);
+  assert.equal(await page.locator('.tl .note').textContent(), '返事は今日の朝 7:22 ごろ届きます');
+  await closeSheet(page);
   now.setHours(12);
   await page.clock.setFixedTime(now);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await Promise.all([
     page.waitForResponse(response => response.url().endsWith('posts.json')),
     tab(page, 'コーチ').click()
   ]);
-  assert.equal(await page.locator('.note').textContent(), '返事は明日の朝 7:22 ごろ届きます');
+  await historySheet(page);
+  assert.equal(await page.locator('.tl .note').textContent(), '返事は明日の朝 7:22 ごろ届きます');
   api.posts = [{ id: 'answer', at: new Date(now.getTime() - 60000).toISOString(),
-    kind: 'reply', text: '届いた返信', quote: '朝の相談' }];
+    kind: 'reply', ref: ['m1'], text: '届いた返信', quote: '朝の相談' }];
+  await closeSheet(page);
   await page.clock.setFixedTime(new Date(now.getTime() + 600001));
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await tab(page, 'コーチ').click();
+  await page.waitForFunction(() => document.querySelector('.coach-link b'));
+  await historySheet(page);
   await page.waitForFunction(() => document.querySelector('.tw .t')?.textContent === '届いた返信');
   assert.equal(await page.getAttribute('.app', 'data-mode'), 'coach');
-  assert.equal(await page.locator('.note').count(), 0);
+  assert.equal(await page.locator('.tl .note').count(), 0);
   assert.equal(await page.locator('.tw .q').textContent(), '朝の相談');
   assert.deepEqual(errors, []);
   await close();
@@ -2526,8 +2569,8 @@ test('old data without messages renders every tab and the empty coach compose ba
   const data = fixture();
   assert.equal(Object.hasOwn(data, 'messages'), false);
   const { page, errors, close } = await open({ data });
-  for (const [name, mode] of [['ホーム', 'today'], ['記録', 'records'], ['コーチ', 'coach'],
-    ['種目', 'exercises'], ['設定', 'settings']]) {
+  for (const [name, mode] of [['今日', 'today'], ['進捗', 'records'], ['コーチ', 'coach'],
+    ['設定', 'settings']]) {
     await tab(page, name).click();
     assert.equal(await page.getAttribute('.app', 'data-mode'), mode);
     if (mode === 'coach') {
@@ -2572,12 +2615,14 @@ test('coach compose keeps Enter as a newline, sends multiline text and grows onl
   const messages = (await stored(page)).messages;
   assert.equal(messages.length, 1);
   assert.equal(messages[0].text, '一行目\n二行目');
+  await historySheet(page);
   const text = page.locator('.tw .t').first();
   assert.equal(await text.textContent(), messages[0].text);
   assert.equal(await text.evaluate(node => getComputedStyle(node).whiteSpace), 'pre-wrap');
   assert.ok(await text.evaluate(node =>
     Math.abs(node.getBoundingClientRect().height -
       2 * parseFloat(getComputedStyle(node).lineHeight)) < 1));
+  await closeSheet(page);
   assert.equal(await input.inputValue(), '');
   assert.equal(await height(), oneLine);
   assert.ok(await send.isDisabled());
@@ -2626,6 +2671,7 @@ test('coach post newlines stay visible in the timeline and the home card stays c
     Math.abs(node.getBoundingClientRect().height -
       2 * parseFloat(getComputedStyle(node).lineHeight)) < 1));
   await page.locator('.card').click();
+  await historySheet(page);
   const body = page.locator('.tw .t');
   assert.equal(await body.textContent(), text);
   assert.equal(await body.evaluate(node => getComputedStyle(node).whiteSpace), 'pre-wrap');
@@ -2646,7 +2692,7 @@ test('part badges and training figures highlight each part with the matching fro
     exerciseId: ex.id, reps: 10
   })) }];
   data.body = [];
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: data.exercises.map(ex => ex.id) }
   } });
   async function checkFigure(figure, part) {
@@ -2668,7 +2714,7 @@ test('part badges and training figures highlight each part with the matching fro
     assert.deepEqual(await badge.evaluate(node => [node.offsetWidth, node.offsetHeight]), [34, 34]);
     await checkFigure(badge.locator('svg'), ex.part);
   }
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   for (const ex of data.exercises) {
     await checkFigure(page.locator('.xc[data-exercise-id="' + ex.id + '"] .xh > .pi svg'), ex.part);
@@ -2709,9 +2755,9 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
     await page.clock.install({ time: now });
     await page.clock.setFixedTime(now);
     await page.reload();
-    await tab(page, '記録').click();
+    await tab(page, '進捗').click();
     await page.locator('.seg [data-view=analysis]').click();
-    assert.equal(await page.locator('.seg + .bm2 > .k').textContent(), '今週の部位（セット数）');
+    assert.equal(await page.locator('.seg + .gauges + .bm2 > .k').textContent(), '今週の部位（セット数）');
     const expected = Object.fromEntries(parts.map(part => [part, 0]));
     for (const session of data.sessions.filter(session =>
       session.date >= '2026-10-19' && session.date <= '2026-10-25')) {
@@ -2750,7 +2796,7 @@ test('weekly part legend counts recorded sets, sorts ties and keeps whole body l
 test('summary stamps only cleared first sets and maps only parts recorded today', async () => {
   const data = fixture();
   data.exercises.push({ id: 'legs', name: '脚の種目', type: 'reps', part: '脚', archived: false });
-  const { page, errors, close } = await open({ data, extra: {
+  const { page, errors, close } = await openManual({ data, extra: {
     'kintore:menu': { kind: 'custom', exerciseIds: ['e1', 'e2', 'e3', 'e4', 'legs'] }
   } });
   await startLight(page);
@@ -2821,8 +2867,9 @@ test('coach avatars use the app icon while own messages keep the original avatar
   assert.equal(await avatar.locator('rect[fill="#FF6A4D"]').count(), 4);
   const icon = await avatar.innerHTML();
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw .av.mark').innerHTML(), icon);
-  assert.equal(await page.locator('.tw .av.me').textContent(), '私');
+  assert.equal(await page.locator('.tw .av.me').textContent(), '自分');
   for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
     await page.setViewportSize(size);
     await principles(page);
@@ -2837,7 +2884,7 @@ test('empty coach gives a first workout tip and empty records show line art with
   data.body = [];
   data.skips = [];
   const { page, errors, close } = await open({ data });
-  for (const name of ['記録', 'コーチ']) {
+  for (const name of ['進捗', 'コーチ']) {
     await tab(page, name).click();
     if (name === 'コーチ') {
       assert.match(await page.locator('.insight').innerText(), /同じフォーム/);
@@ -2968,11 +3015,11 @@ test('exercise cards show actual loads, first sets, lines, deltas and load-up ma
       { exerciseId: ex.id, reps: 99, sec: 99, kg: 100, bandId: 'heavy' }
     ])
   }));
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   await page.clock.install({ time: now });
   await page.clock.setFixedTime(now);
   await page.reload();
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg [data-view=analysis]').click();
   for (const ex of data.exercises) {
     const card = page.locator('.xc[data-exercise-id="' + ex.id + '"]');
@@ -3028,7 +3075,7 @@ test('exercise and body cards draw lines from two points and omit absent deltas'
     await page.clock.install({ time: now });
     await page.clock.setFixedTime(now);
     await page.reload();
-    await tab(page, '記録').click();
+    await tab(page, '進捗').click();
     await page.locator('.seg [data-view=analysis]').click();
     assert.equal(await page.locator('.xc .spark').count(), count >= 2 ? 2 : 0);
     assert.equal(await page.locator('.xc .xp em').count(), 0);
@@ -3062,7 +3109,7 @@ test('day calendar and cards preserve counts, values, month groups, memos and sh
   await page.clock.install({ time: now });
   await page.clock.setFixedTime(now);
   await page.reload();
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('.seg').getByRole('button', { name: '履歴', exact: true }).click();
   assert.equal(await page.locator('.rhead .pill.add').textContent(), '＋ 過去の日');
   assert.equal(await page.locator('.see > .quick').count(), 0);
@@ -3123,7 +3170,7 @@ test('BREAK celebrates the line alongside a personal best, then set and total ga
   const data = fixture();
   data.sessions = [{ id: 'old', date: '2026-01-05', light: false, note: '',
     sets: [11, 9, 8].map(reps => ({ exerciseId: 'e1', reps })) }];
-  const { page, errors, close } = await open({ data,
+  const { page, errors, close } = await openManual({ data,
     extra: { 'kintore:menu': { kind: 'custom', exerciseIds: ['e1'] } } });
   await press(page, '始める').click();
   for (const [i, reps] of [12, 10, 8].entries()) {
@@ -3146,7 +3193,7 @@ test('BREAK celebrates the line alongside a personal best, then set and total ga
 test('history expands in place, filters, and opens daily totals without changing saved sets', async () => {
   const data = fixture();
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   assert.equal(await page.locator('.seg .on').textContent(), '履歴');
   await page.getByLabel('種目で絞り込む').selectOption('e1');
   await page.locator('summary').first().click();
@@ -3166,7 +3213,7 @@ test('history expands in place, filters, and opens daily totals without changing
 });
 
 test('first run starts a three exercise preset without creating a record', async () => {
-  const { page, close } = await open();
+  const { page, close } = await openManual();
   assert.equal(await page.evaluate(() => localStorage.getItem('kintore:data')), null);
   await page.getByRole('button', {name:'各3セット'}).click();
   await press(page, '3種目で始める').click();
@@ -3180,7 +3227,7 @@ test('first run starts a three exercise preset without creating a record', async
 });
 
 test('library cancel discards choices and kana search finds katakana names', async () => {
-  const { page, close } = await open();
+  const { page, close } = await openManual();
   await press(page, '一覧から選ぶ').click();
   const librarySheet = sheet(page);
   const query = librarySheet.getByRole('searchbox', { name: '種目名・部位で検索' });
@@ -3202,7 +3249,7 @@ test('library cancel discards choices and kana search finds katakana names', asy
 
 test('library keeps existing exercises and adds only new selections', async () => {
   const { page, close } = await open({ data: fixture() });
-  await tab(page, '種目').click();
+  await manage(page);
   await pill(page, '一覧から追加').click();
   assert.ok(await sheet(page).locator('.row').filter({hasText: '腕立て伏せ'}).first().isDisabled());
   await sheet(page).getByText('スクワット', {exact: true}).click();
@@ -3215,7 +3262,7 @@ test('library keeps existing exercises and adds only new selections', async () =
 
 test('timed sets allow a countdown, pause, resume, discard and entry before saving', async () => {
   const data = fixture();
-  const { page, errors, close } = await open({data, extra:{
+  const { page, errors, close } = await openManual({data, extra:{
     'kintore:menu': {kind:'custom', exerciseIds:['e3']}
   }});
   await page.setViewportSize({width:320,height:640});
@@ -3247,7 +3294,7 @@ test('timed sets allow a countdown, pause, resume, discard and entry before savi
 test('training memo shows the previous workout without copying it into the new session', async () => {
   const data = fixture();
   data.sessions.at(-1).note = '前回のメモ';
-  const { page, close } = await open({data});
+  const { page, close } = await openManual({data});
   await press(page, '始める').click();
   await press(page, 'メモ').click();
   assert.equal(await sheet(page).locator('.last-note p').textContent(), '前回のメモ');
@@ -3262,7 +3309,7 @@ test('history filters mixed days and loads older entries only on demand', async 
   for (let i = 1; i <= 30; i++) data.body.push({ date: '2020-04-' + String(i).padStart(2, '0'), kg: 70, waist: null });
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 320, height: 640 });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   const filter = label => page.getByLabel('記録の種類').selectOption({ label });
   assert.equal(await page.locator('.dc, .rest').count(), 60);
   await page.locator('.more-days').click();
@@ -3282,7 +3329,7 @@ test('history filters mixed days and loads older entries only on demand', async 
 });
 
 test('summary card saves an aggregate PNG locally and closing it keeps the summary', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await press(page, '始める').click();
   await complete(page);
   await finishTraining(page);
@@ -3304,7 +3351,7 @@ test('summary card saves an aggregate PNG locally and closing it keeps the summa
 });
 
 test('a later set breakthrough survives in the summary and the share card', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await press(page, '始める').click();
   await complete(page);
   await press(page, '休憩を終える').click();
@@ -3358,6 +3405,7 @@ test('offline coach celebrates a later set gain and keeps reflections out of the
   assert.equal((await stored(page)).messages, undefined);
   await page.reload();
   await tab(page, 'コーチ').click();
+  await historySheet(page);
   assert.equal(await page.locator('.tw .t').textContent(), '次もこのフォームで');
   assert.doesNotMatch(await page.locator('.see').textContent(), /返事/);
   assert.deepEqual(errors, []);
@@ -3365,7 +3413,7 @@ test('offline coach celebrates a later set gain and keeps reflections out of the
 });
 
 test('completed sets retain their total breakthrough after the rest verdict expires', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await page.setViewportSize({ width: 320, height: 640 });
   await press(page, '始める').click();
   for (let i = 0; i < 3; i++) {
@@ -3389,7 +3437,7 @@ test('trend points and arrows navigate by date, avoid comparisons for changed lo
   data.sessions.at(-1).sets[4].bandId = 'r';
   const { page, errors, close } = await open({ data });
   await page.setViewportSize({ width: 320, height: 640 });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('[data-view=exercise]').click();
   await page.locator('.record-tools select').first().selectOption('e2');
   await page.getByLabel('期間').selectOption('4');
@@ -3401,7 +3449,7 @@ test('trend points and arrows navigate by date, avoid comparisons for changed lo
   await page.getByLabel('次の記録', { exact: true }).click();
   assert.match(await page.locator('.trend-change').textContent(), /±0回/);
   await page.reload();
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   assert.equal(await page.locator('.record-tools select').first().inputValue(), 'e2');
   assert.equal(await page.getByLabel('期間').inputValue(), '4');
   await principles(page);
@@ -3410,7 +3458,7 @@ test('trend points and arrows navigate by date, avoid comparisons for changed lo
 });
 
 test('library respects initial set count and adds exercises during a workout without losing input', async () => {
-  const { page, errors, close } = await open();
+  const { page, errors, close } = await openManual();
   await page.getByRole('button', { name: '各3セット' }).click();
   await press(page, '一覧から選ぶ').click();
   await sheet(page).getByText('腕立て伏せ', {exact: true}).click();
@@ -3438,7 +3486,7 @@ test('calendar dates edit weight and rest independently and do not create a work
   const data = fixture();
   const date = data.body.at(-1).date;
   const { page, errors, close } = await open({ data });
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await page.locator('[data-view=analysis]').click();
   const cell = page.locator('.cal [data-date="' + date + '"]');
   if (!await cell.count()) await page.getByRole('button', { name: '前の月' }).click();
@@ -3492,9 +3540,9 @@ test('reuse a past session keeps its set counts, uses current prefill, and prote
   const data = fixture();
   const day = data.sessions.at(-2);
   day.sets = [day.sets[5], { ...day.sets[0], reps: 3 }, day.sets[1]];
-  const { page, errors, close } = await open({ data });
+  const { page, errors, close } = await openManual({ data });
   const row = page.locator('.dc[data-date="' + day.date + '"] .edit-date');
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await row.click();
   await sheet(page).getByText('今日のメニューに使う').click();
   await page.waitForSelector('[data-mode=today]');
@@ -3505,7 +3553,7 @@ test('reuse a past session keeps its set counts, uses current prefill, and prote
   assert.equal(await page.locator('.sets .r').count(), 2);
   assert.equal(await page.textContent('.counter .num'), '17');
   await home(page);
-  await tab(page, '記録').click();
+  await tab(page, '進捗').click();
   await row.click();
   assert.equal(await sheet(page).locator('.reuse-plan').count(), 0);
   assert.deepEqual((await stored(page)).sessions, data.sessions);
@@ -3534,7 +3582,7 @@ test('BREAK preview is optional, supports reduced motion and never writes a samp
 });
 
 test('tapping through a BREAK effect dismisses it without logging another set', async () => {
-  const { page, errors, close } = await open({ data: fixture() });
+  const { page, errors, close } = await openManual({ data: fixture() });
   await press(page, '始める').click();
   await press(page, '腕立て伏せ 1回増やす').click();
   await complete(page);
@@ -3544,4 +3592,531 @@ test('tapping through a BREAK effect dismisses it without logging another set', 
   assert.equal((await stored(page)).sessions.at(-1).sets.length, 1);
   assert.deepEqual(errors, []);
   await close();
+});
+
+function coachPlan() {
+  const now = new Date();
+  const day = n => localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n));
+  return {
+    version: 1, id: 'week-2', generatedAt: now.toISOString(), reviewOn: day(6),
+    phase: { start: day(-7), end: day(34), goal: '背中と肩を鍛える',
+      stages: ['フォーム', '回数', '負荷'], weeklySets: { 背中: 8, 肩: 6, 胸: 8 } },
+    priority: ['背中', '肩'],
+    exercises: [
+      { exerciseId: 'e2', bandId: 'r', sets: 3, target: 13, cue: '肘を引きます。' },
+      { newExercise: { name: 'サイドレイズ', part: '肩', type: 'weight' }, kg: 4,
+        sets: 3, target: 11, cue: '肩をすくめずに上げます。' },
+      { exerciseId: 'e1', sets: 3, target: 18 }
+    ],
+    review: { decision: '背中のセットを増やします。', reason: '前週の実績を確認しました。' }
+  };
+}
+
+test('daily variants register a new exercise once, freeze the short prescription and apply optional reports', async () => {
+  const data = fixture();
+  const plan = coachPlan();
+  const { page, api, errors, close } = await open({ data, extra: { 'kintore:plan': plan },
+    github: { owner: 'me', repo: 'data', token: 't' } });
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.clock.install({ time: new Date() });
+  await principles(page);
+  const variant = name => page.locator('.variants').getByRole('button', { name }).click();
+  assert.deepEqual(await page.locator('.variants button').allTextContents(), ['標準', '短縮 10分', '別部位']);
+  assert.deepEqual(await page.locator('.prescription .aim b').allTextContents(), ['13', '11']);
+  await variant('別部位');
+  assert.deepEqual(await page.locator('.prescription .aim b').allTextContents(), ['18']);
+  await variant('標準');
+  await page.locator('.new').click();
+  assert.match(await sheet(page).textContent(), /肩をすくめずに上げます/);
+  assert.equal((await stored(page)).exercises.length, data.exercises.length);
+  await closeSheet(page);
+  await variant('短縮');
+  assert.match(await page.locator('.menu-caption').textContent(), /4セット/);
+  const id = await page.locator('.prescription').last().getAttribute('data-exercise-id');
+  await press(page, '始める').click();
+  await principles(page);
+  const checkpoint = () => page.evaluate(() => JSON.parse(localStorage.getItem('kintore:training')).training);
+  const frozen = (await checkpoint()).daily;
+  assert.equal(frozen.variant, 'short');
+  assert.equal(frozen.light, false);
+  assert.equal(await page.locator('.cue').textContent(), plan.exercises[0].cue);
+  assert.deepEqual(await page.locator('.sets .target').allTextContents(), ['13', '13']);
+  assert.equal(await page.locator('.sets .cur .td').textContent(), '13 赤');
+  assert.ok(await page.locator('.sets .cur').evaluate(row =>
+    row.getBoundingClientRect().bottom <= document.querySelector('.press').getBoundingClientRect().top));
+  assert.equal(await page.locator('.counter .num').textContent(), '13');
+  api.plan = { ...plan, id: 'week-3', exercises: [{ ...plan.exercises[0], target: 30 }] };
+  await page.clock.setFixedTime(new Date(Date.now() + 120000));
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('kintore:plan')).id === 'week-3');
+  assert.deepEqual((await checkpoint()).daily, frozen);
+  assert.equal(await page.locator('.counter .num').textContent(), '13');
+  await complete(page);
+  assert.match(await page.locator('.verdict').textContent(), /突破/);
+  assert.equal(await page.locator('.verdict small').textContent(), '目安 13回');
+  assert.ok(await page.locator('.restbar').evaluate(bar =>
+    bar.getBoundingClientRect().bottom <= document.querySelector('.press').getBoundingClientRect().top));
+  await press(page, '休憩を終える').click();
+  await page.reload();
+  await press(page, '続きから').click();
+  assert.deepEqual((await checkpoint()).daily, frozen);
+  await press(page, '次 ▶').click();
+  assert.equal(await page.locator('.sets .cur .td').textContent(), '11 4kg');
+  await complete(page);
+  await finishTraining(page);
+  await principles(page);
+  assert.match(await page.locator('.first-comparison').first().textContent(), /負荷が違います/);
+  assert.equal(await page.locator('.gauges .added').count(), 2);
+  const session = async () => (await stored(page)).sessions.at(-1);
+  assert.equal(await page.evaluate(() => localStorage.getItem('kintore:training')), null);
+  assert.equal((await session()).feedback, undefined);
+  assert.equal((await session()).light, false);
+  assert.equal((await session()).variant, 'short');
+  assert.equal((await session()).planId, plan.id);
+  assert.equal((await session()).sets[1].exerciseId, id);
+  assert.equal((await stored(page)).exercises.filter(e => e.id === id).length, 1);
+  await page.getByRole('button', { name: 'ちょうどいい' }).click();
+  assert.deepEqual((await session()).feedback, { effort: 'just' });
+  await page.locator('.part-options').getByText('背中').click();
+  assert.deepEqual((await session()).feedback.discomfort, ['背中']);
+  assert.match(await page.locator('.report').textContent(), /背中の種目をこの端末の次回メニューから外しました/);
+  await press(page, 'ホームへ').click();
+  await page.waitForFunction(() => document.querySelector('.app').dataset.mode === 'today');
+  assert.equal(await page.locator('.prescription, .pending-row').count(), 0);
+  await press(page, '種目を変える').click();
+  assert.equal(await sheet(page).locator('.check[data-exercise-id=e2]').count(), 0);
+  await closeSheet(page);
+  assert.match(await page.locator('.why').textContent(), /背中を除外/);
+  await settings(page);
+  await page.getByRole('button', { name: '除外を解除' }).click();
+  assert.deepEqual((await session()).feedback.discomfort, []);
+  await page.getByRole('button', { name: '週の日数を増やす' }).click();
+  await page.getByRole('button', { name: '1回の分数を減らす' }).click();
+  await page.locator('.part-options').getByText('脚').click();
+  assert.deepEqual((await stored(page)).settings.coach, { daysPerWeek: 4, minutes: 25, priorityParts: ['脚'] });
+  await home(page);
+  assert.match(await page.locator('.pending-row').textContent(), /バンドロウ/);
+  await press(page, '続きから').click();
+  assert.equal(await page.locator('.sets .cur .target').textContent(), '30');
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('coach strategy, review, separate replies, evidence and progress use actual records', async () => {
+  const data = fixture();
+  data.messages = ['a', 'b'].map(id => ({ id, at: new Date().toISOString(), text: '相談' + id }));
+  const plan = coachPlan();
+  const { page, errors, close } = await open({ data, extra: { 'kintore:plan': plan,
+    'kintore:posts': [{ id: 'answer', kind: 'reply', text: '返信です。', ref: ['a'], at: new Date().toISOString() },
+      { id: 'other', kind: 'weekly', text: 'まとめです。', at: new Date().toISOString() }] } });
+  await tab(page, 'コーチ').click();
+  assert.equal(await page.locator('.strategy h2').textContent(), plan.phase.goal);
+  assert.match(await page.locator('.strategy').textContent(), /背中は\d+ \/ 8セット/);
+  assert.match(await page.locator('.review').textContent(), /背中のセットを増やします。前週の実績を確認しました。/);
+  assert.match(await page.locator('.review .next').textContent(), /次の見直し/);
+  assert.equal(await page.locator('.tl').count(), 0);
+  await page.getByRole('button', { name: /コーチからの返信.*未読 1件/ }).click();
+  assert.deepEqual(await sheet(page).locator('.tw .t').allTextContents(), ['返信です。']);
+  await closeSheet(page);
+  assert.equal(await page.locator('.tabs .badge').textContent(), '1');
+  await historySheet(page);
+  assert.equal(await sheet(page).locator('.note').count(), 1);
+  assert.equal(await sheet(page).locator('.tw:has(+ .note) .t').textContent(), '相談b');
+  await closeSheet(page);
+  await page.getByRole('button', { name: /指導の根拠/ }).click();
+  assert.deepEqual(await sheet(page).locator('h3').allTextContents(),
+    ['研究で確認されたこと', 'このアプリの決め方']);
+  assert.equal(await sheet(page).locator('a[href^="https://pubmed.ncbi.nlm.nih.gov/"]').count(), 2);
+  await principles(page);
+  await closeSheet(page);
+  await tab(page, '進捗').click();
+  await page.locator('.seg [data-view=analysis]').click();
+  assert.equal(await page.locator('.rail i').count(), 6);
+  assert.equal(await page.locator('.rail i.now').count(), 1);
+  assert.match(await page.locator('.phase-plan').textContent(), /2 \/ 6 週/);
+  assert.match(await page.locator('.xc[data-exercise-id=e1] .period-comparison').textContent(), /約1か月/);
+  assert.match(await page.locator('.xc[data-exercise-id=e2] .transfer').textContent(), /赤.*→.*黒/);
+  assert.ok(await page.locator('.gauges .tally').count() >= 3);
+  await principles(page);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('provisional plans and manual adjustment work before arrival and outside the phase', async () => {
+  const plan = coachPlan();
+  plan.phase.end = plan.phase.start;
+  const { page, errors, close } = await open({ data: fixture() });
+  assert.match(await page.locator('.see').textContent(), /計画未着 ・ 暫定メニュー/);
+  await pill(page, '種目を変える').click();
+  await sheet(page).getByRole('button', { name: '前回と同じ' }).click();
+  await sheet(page).getByRole('button', { name: '決定' }).click();
+  await page.waitForFunction(() => !history.state.sheet);
+  await page.getByRole('button', { name: '計画に戻す' }).click();
+  assert.equal(await page.locator('.variants .on').textContent(), '標準');
+  await page.evaluate(plan => localStorage.setItem('kintore:plan', JSON.stringify(plan)), plan);
+  await page.reload();
+  assert.match(await page.locator('.see').textContent(), /計画期間終了 ・ 暫定メニュー/);
+  const shown = await page.locator('.prescription .num').first().textContent();
+  await press(page, '始める').click();
+  assert.equal(await page.locator('.counter .num').textContent(), shown);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+
+test('registration is transactional and the same new candidate is reused across starts', async () => {
+  const plan = coachPlan();
+  plan.exercises = [plan.exercises[1], plan.exercises[1]];
+  const { page, errors, close } = await open({ extra: { 'kintore:plan': plan } });
+  assert.equal(await page.locator('.new').count(), 1);
+  const id = await page.locator('.prescription').getAttribute('data-exercise-id');
+  await page.evaluate(() => {
+    window.originalSetItem = Storage.prototype.setItem;
+    Storage.prototype.setItem = function(key, value) {
+      if (key === 'kintore:data') throw new Error('quota');
+      return window.originalSetItem.call(this, key, value);
+    };
+  });
+  await press(page, '始める').click();
+  assert.equal(await page.getAttribute('.app', 'data-mode'), 'today');
+  assert.equal(await stored(page), null);
+  await page.evaluate(() => { Storage.prototype.setItem = window.originalSetItem; });
+  await press(page, '始める').click();
+  await leaveTraining(page);
+  await page.reload();
+  assert.equal(await page.locator('.new').count(), 0);
+  assert.equal(await page.locator('.prescription').getAttribute('data-exercise-id'), id);
+  await press(page, '始める').click();
+  assert.deepEqual((await stored(page)).exercises.map(ex => ex.id), [id]);
+  assert.deepEqual((await stored(page)).sessions, []);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('circuit and full-screen timers keep prescribed seconds and compare unchanged and lower first sets', async () => {
+  const plan = coachPlan();
+  plan.priority = ['体幹', '胸'];
+  plan.exercises = [
+    { exerciseId: 'e3', sets: 1, target: 55, cue: '姿勢を保ちます。' },
+    { exerciseId: 'e1', sets: 1, target: 18 }
+  ];
+  const { page, errors, close } = await open({ data: fixture(), extra: { 'kintore:plan': plan } });
+  await press(page, '始める').click();
+  await page.locator('.tr-top .prog').click();
+  await sheet(page).getByText('サーキット', { exact: true }).click();
+  await closeSheet(page);
+  await press(page, '時間を計る').click();
+  assert.equal(await sheet(page).locator('.watch-face small').textContent(), '目標 55秒');
+  await closeSheet(page);
+  await complete(page);
+  assert.equal(await page.locator('.exname').textContent(), '腕立て伏せ');
+  assert.equal(await page.locator('.circuit-mark').count(), 1);
+  await page.getByLabel('休憩タイマーを拡大').click();
+  assert.equal(await page.locator('.slot.large .restbar').count(), 1);
+  assert.ok(await page.locator('.press .go').isHidden());
+  assert.ok(await press(page, '休憩を終える').isVisible());
+  await page.getByLabel('休憩タイマーを戻す').click();
+  await principles(page);
+  await press(page, '休憩を終える').click();
+  assert.equal(await page.locator('.sets .cur .target').textContent(), '18');
+  for (let i = 0; i < 2; i++) await press(page, '腕立て伏せ 1回減らす').click();
+  await complete(page);
+  assert.match(await page.locator('.verdict').textContent(), /あと2.*目安 18回/);
+  await finishTraining(page);
+  assert.deepEqual(await page.locator('.first-comparison').allTextContents(),
+    ['同負荷の1セット目　前回と同じです。', '同負荷の1セット目　−1回']);
+  assert.equal((await stored(page)).sessions.at(-1).feedback, undefined);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+test('home and gym suggestions respect discomfort and return to the coach plan', async () => {
+  const data = fixture();
+  data.sessions.at(-1).feedback = { discomfort: ['胸', '脚'] };
+  const { page, errors, close } = await open({ data, extra: { 'kintore:plan': coachPlan() } });
+  await page.locator('.press').getByText('おまかせ', { exact: true }).click();
+  for (const place of ['自宅・器具なし', 'ジム']) {
+    await sheet(page).getByText(place, { exact: true }).click();
+    assert.ok(await sheet(page).locator('.plan-ex').count());
+    assert.doesNotMatch((await sheet(page).locator('.plan-ex small').allTextContents()).join(''), /胸|脚/);
+  }
+  await sheet(page).locator('.go').click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.equal(await page.locator('.hello').textContent(), 'ジムメニュー');
+  await page.getByText('計画に戻す', { exact: true }).click();
+  assert.equal(await page.locator('.variants .on').textContent(), '標準');
+  assert.equal(await page.locator('.prescription .new').count(), 1);
+  assert.deepEqual(errors, []);
+  await close();
+});
+
+function singleMovePlan(exerciseId = 'e1', target = 18) {
+  return { 'kintore:plan': { ...coachPlan(), exercises: [{ exerciseId, sets: 3, target }] } };
+}
+
+test('swap and preference work on home, in training and in the exercise editor', async t => {
+  const { page, errors, close } = await open({ data: fixture(), extra: singleMovePlan() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  const choose = async name => {
+    await sheet(page).getByRole('button', { name, exact: true }).click();
+    await page.waitForFunction(() => !window.history.state?.sheet);
+  };
+  const swap = () => page.locator('.swap').click();
+  await swap();
+  await choose('控えめ');
+  assert.equal((await stored(page)).exercises[0].preference, 'less');
+  await swap();
+  await choose('足上げ腕立て');
+  await page.reload();
+  assert.equal(await page.locator('.prescription').getAttribute('data-exercise-id'), 'e4');
+  assert.equal(await page.locator('.prescription .aim b').textContent(), '10');
+  await press(page, '始める').click();
+  await swap();
+  await choose('優先');
+  assert.equal((await stored(page)).exercises[3].preference, 'prefer');
+  await complete(page);
+  await press(page, '休憩を終える').click();
+  await swap();
+  await choose('腕立て伏せ');
+  assert.equal(await page.textContent('.exname'), '腕立て伏せ');
+  assert.deepEqual(await page.locator('.sets .target').allTextContents(), ['18', '16']);
+  await complete(page);
+  await leaveTraining(page);
+  assert.deepEqual((await stored(page)).sessions.at(-1).sets.map(s => s.exerciseId), ['e4', 'e1']);
+  await manage(page);
+  await page.locator('.ex[data-exercise-id=e1]').click();
+  await page.getByRole('button', { name: '標準', exact: true }).click();
+  assert.ok(!('preference' in (await stored(page)).exercises[0]));
+  assert.deepEqual(errors, []);
+});
+
+test('live adjustment keeps the start target, persists on resume and allows manual changes', async t => {
+  const { page, errors, close } = await open({ data: fixture(), extra: singleMovePlan() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  const targets = () => page.locator('.sets .target').allTextContents();
+  assert.deepEqual(await targets(), ['18', '16', '15']);
+  for (let i = 0; i < 4; i++) await press(page, '腕立て伏せ 1回減らす').click();
+  await complete(page);
+  assert.match(await page.locator('.verdict').textContent(), /あと4.*目安 18回/);
+  assert.deepEqual(await targets(), ['18', '14', '13']);
+  assert.match(await page.textContent('.adjustment'), /1セット目/);
+  assert.equal((await stored(page)).sessions.at(-1).sets[0].reps, 14);
+  await press(page, '休憩を終える').click();
+  await page.reload();
+  await press(page, '続きから').click();
+  assert.equal(await page.textContent('.counter .num'), '14');
+  assert.deepEqual(await targets(), ['18', '14', '13']);
+  await press(page, '腕立て伏せ 1回増やす').click();
+  await complete(page);
+  assert.equal((await stored(page)).sessions.at(-1).sets[1].reps, 15);
+  assert.equal(await page.textContent('.counter .num'), '13');
+  assert.deepEqual(errors, []);
+});
+
+test('live adjustment skips a changed band and rounds timed targets by five seconds', async t => {
+  const extra = singleMovePlan('e2', 13);
+  extra['kintore:plan'].exercises[0].bandId = 'r';
+  extra['kintore:plan'].exercises.push({ exerciseId: 'e3', sets: 2, target: 30 });
+  const { page, errors, close } = await open({ data: fixture(), extra });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await press(page, '黒').click();
+  for (let i = 0; i < 2; i++) await press(page, 'バンドロウ 1回増やす').click();
+  await complete(page);
+  assert.equal(await page.locator('.adjustment').count(), 0);
+  assert.equal(await page.textContent('.counter .num'), '13');
+  await press(page, '休憩を終える').click();
+  await press(page, '次 ▶').click();
+  for (let i = 0; i < 2; i++) await press(page, 'プランク 5秒増やす').click();
+  await complete(page);
+  assert.deepEqual(await page.locator('.sets .target').allTextContents(), ['30', '35']);
+  assert.equal(await page.textContent('.counter .num'), '35');
+  assert.deepEqual(errors, []);
+});
+
+test('joint feedback replaces only the affected move and settings clears it independently', async t => {
+  const { page, errors, close } = await open({ data: fixture(), extra: singleMovePlan() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await complete(page);
+  await finishTraining(page);
+  await page.getByRole('button', { name: 'きつい', exact: true }).click();
+  assert.deepEqual(await page.locator('.joint-options button').allTextContents(), ['腕立て伏せ']);
+  await page.locator('.joint-options button').click();
+  const report = async () => (await stored(page)).sessions.at(-1).feedback;
+  assert.deepEqual(await report(), { effort: 'hard', jointExercises: ['e1'] });
+  assert.match(await page.textContent('.report'), /腕立て伏せ.*同じ部位/);
+  assert.doesNotMatch(await page.textContent('.report'), /翌朝/);
+  await press(page, 'ホームへ').click();
+  assert.match(await page.textContent('.pending-row'), /足上げ腕立て/);
+  await page.reload();
+  await page.getByRole('button', { name: '種目を変える' }).click();
+  assert.equal(await sheet(page).locator('.check[data-exercise-id=e1]').count(), 0);
+  await closeSheet(page);
+  await settings(page);
+  await page.getByRole('button', { name: '腕立て伏せ（関節の違和感）を解除' }).click();
+  assert.deepEqual(await report(), { effort: 'hard', jointExercises: [] });
+  await home(page);
+  assert.match(await page.textContent('.pending-row'), /腕立て伏せ/);
+  assert.deepEqual(errors, []);
+});
+
+test('H1: short partial finish and reload keep the original goals, then show no extra work', async t => {
+  const data = fixture();
+  data.sessions = [];
+  const plan = coachPlan();
+  plan.phase.weeklySets = { 背中: 2, 肩: 2, 胸: 2 };
+  const { page, errors, close } = await open({ data, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.locator('.variants').getByText('短縮', { exact: false }).click();
+  await press(page, '始める').click();
+  await complete(page);
+  await leaveTraining(page);
+  await page.reload();
+  assert.deepEqual(await page.locator('.pending-row b').allTextContents(), ['1 / 2', '0 / 2']);
+  await press(page, '続きから').click();
+  await complete(page);
+  await page.locator('.jump-next').click();
+  await complete(page);
+  await complete(page);
+  await leaveTraining(page);
+  await page.reload();
+  assert.equal(await page.locator('.pending-row').count(), 0);
+  assert.equal(await press(page, '続きから').count(), 0);
+  assert.equal((await stored(page)).exercises.filter(e => e.name === 'サイドレイズ').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('H2: the plan breakthrough survives reopening history and its PNG card', async t => {
+  const extra = singleMovePlan('e2', 13);
+  extra['kintore:plan'].exercises[0].bandId = 'r';
+  const { page, close, errors } = await open({ data: fixture(), extra });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await complete(page);
+  await finishTraining(page);
+  assert.equal(await page.locator('.sumrow .stamp').count(), 1);
+  await page.reload();
+  await page.getByLabel('今日の記録を見る').click();
+  await page.waitForSelector('.sumrow');
+  assert.equal(await page.locator('.sumrow .stamp').count(), 1);
+  await page.locator('.card-open').click();
+  assert.match(await sheet(page).locator('canvas').getAttribute('aria-label'), /突破1種目/);
+  assert.deepEqual(errors, []);
+});
+
+test('H3: second-set band and weight changes restore pending inputs and hide adjustment', async t => {
+  const { page, close, errors } = await open({ data: fixture(), extra: { 'kintore:plan': coachPlan() } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.setViewportSize({ width: 360, height: 640 });
+  await press(page, '始める').click();
+  for (const [name, target, change] of [['バンドロウ', 13, '黒'], ['サイドレイズ', 11, '重さを2.5kg増やす']]) {
+    for (let i = 0; i < 2; i++) await press(page, name + ' 1回減らす').click();
+    await complete(page);
+    assert.equal(await page.textContent('.counter .num'), String(target - 1));
+    await press(page, change).click();
+    assert.equal(await page.textContent('.counter .num'), String(target));
+    assert.equal(await page.locator('.adjustment').count(), 0);
+    assert.equal(await page.locator('.cue').count(), 0);
+    assert.ok(await page.locator('.sets .cur').evaluate(row =>
+      row.getBoundingClientRect().bottom <= document.querySelector('.press').getBoundingClientRect().top));
+    await press(page, '休憩を終える').click();
+    assert.equal(await page.locator('.cue').count(), 1);
+    if (name === 'バンドロウ') await press(page, '次 ▶').click();
+  }
+  assert.deepEqual(errors, []);
+});
+
+test('H4: reloading a coach plan cannot register an archived move again', async t => {
+  const data = fixture();
+  data.exercises.push({ id: 'old', part: '肩', type: 'weight', name: 'サイドレイズ', archived: true });
+  const { page, close, errors } = await open({ data, extra: { 'kintore:plan': coachPlan() } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.reload();
+  await press(page, '始める').click();
+  assert.equal((await stored(page)).exercises.filter(e => e.name === 'サイドレイズ').length, 1);
+  assert.deepEqual(errors, []);
+});
+
+test('H5: long timed replacement stays within ten minutes on home, reload and start', async t => {
+  const data = fixture();
+  Object.assign(data.exercises[3], { type: 'time', name: '静止' });
+  data.sessions.at(-1).sets.push({ exerciseId: 'e4', sec: 275 });
+  const { page, close, errors } = await open({ data, extra: singleMovePlan() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.locator('.variants').getByText('短縮', { exact: false }).click();
+  await page.locator('.swap').click();
+  await sheet(page).getByRole('button', { name: '静止', exact: true }).click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.match(await page.textContent('.menu-caption'), /1セット.*約5分/);
+  await page.reload();
+  assert.match(await page.textContent('.menu-caption'), /1セット.*約5分/);
+  await press(page, '始める').click();
+  assert.deepEqual(await page.locator('.sets .target').allTextContents(), ['280']);
+  assert.deepEqual(errors, []);
+});
+
+test('the challenge row shows its distinct goal alongside the ordinary recommendation', async t => {
+  const { page, close } = await open({ data: fixture(), extra: singleMovePlan() });
+  t.after(close);
+  await press(page, '始める').click();
+  assert.match(await page.textContent('.r.picked'), /★17/);
+  assert.equal(await page.textContent('.r.picked .target'), '16');
+});
+
+test('H5: an in-progress swap reserves completed sets and trims pending sets on resume', async t => {
+  const data = fixture();
+  Object.assign(data.exercises[3], { type: 'time', name: '静止' });
+  data.sessions.at(-1).sets.push({ exerciseId: 'e4', sec: 275 });
+  const plan = coachPlan();
+  plan.exercises.splice(1, 1);
+  const { page, close, errors } = await open({ data, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await page.locator('.variants').getByText('短縮', { exact: false }).click();
+  await press(page, '始める').click();
+  await complete(page);
+  await press(page, '休憩を終える').click();
+  await press(page, '次 ▶').click();
+  await page.locator('.swap').click();
+  await sheet(page).getByRole('button', { name: '静止', exact: true }).click();
+  await page.waitForFunction(() => !window.history.state?.sheet);
+  assert.deepEqual(await page.locator('.sets .target').allTextContents(), ['280']);
+  await page.reload();
+  assert.match(await page.textContent('.menu-caption'), /3セット.*約10分/);
+  assert.match(await page.textContent('.resume-card'), /1 \/ 3セット/);
+  assert.equal((await stored(page)).sessions.at(-1).sets[0].exerciseId, 'e2');
+  assert.deepEqual(errors, []);
+});
+
+test('H2: manual numeric lines also stay fixed if previous records are edited', async t => {
+  const { page, close } = await openManual({ data: fixture() });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await press(page, '腕立て伏せ 1回増やす').click();
+  await complete(page);
+  await finishTraining(page);
+  assert.equal(await page.locator('.sumrow .stamp').count(), 1);
+  await page.evaluate(() => {
+    const data = JSON.parse(localStorage.getItem('kintore:data'));
+    for (const session of data.sessions.slice(0, -1)) {
+      for (const set of session.sets) if (set.exerciseId === 'e1') set.reps = 19;
+    }
+    localStorage.setItem('kintore:data', JSON.stringify(data));
+  });
+  await page.reload();
+  await page.getByLabel('今日の記録を見る').click();
+  await page.waitForSelector('.sumrow');
+  assert.equal(await page.locator('.sumrow .stamp').count(), 1);
 });

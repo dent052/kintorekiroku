@@ -6,7 +6,10 @@ import {
   firstSet, line, firstSetResult, lineText, prefill, rows, prKind, personalBest,
   menuExercises, setHistory, clearCount, weekHeat, history, bodyAvg7,
   weekStart, weekStats, toBase64Utf8, consultText, parsePosts,
-  coachTimeline, unreadPosts, coachTimeLabel, coachWaitingNote,
+  coachTimeline, unreadPosts, coachTimeLabel, coachWaitingNote, unrepliedCoachItems,
+  exerciseExclusions, availableExercise, swapCandidates, replacementPrescription, adjustRemainingTargets, sameLoad,
+  parsePlan, buildDailyPlan, fitDailyPlan, recordedTarget, plannedFirstSetResult, resolvePlanExercise, weeklyPartSets,
+  phaseProgress, exerciseProgressComparison, latestLoadTransfer, COACH_PRINCIPLES,
   recordDelta, loadUpPoints, monthCalendar, moveBand, removeBand, carryLoad
 } from './logic.js';
 
@@ -280,24 +283,39 @@ async function fetchFeedback() {
   if (feedbackCheckedAt !== null && now - feedbackCheckedAt < 60000) return;
   feedbackCheckedAt = now;
   const settings = github;
+  await Promise.all([['posts', parsePosts], ['plan', parsePlan]].map(async ([key, parse]) => {
+    try {
+      const response = await fetch(githubUrl(settings, key + '.json'), {
+        headers: githubHeaders(settings), cache: 'no-store'
+      });
+      if (!response.ok) return;
+      const parsed = parse(decodeGithub((await response.json()).content));
+      if (!parsed || github !== settings) return;
+      const raw = JSON.stringify(parsed);
+      if (localStorage.getItem('kintore:' + key) === raw) return;
+      localStorage.setItem('kintore:' + key, raw);
+      if (['today', 'records', 'coach'].includes(currentMode)) render();
+    } catch {}
+  }));
+}
+
+function loadPlan() {
   try {
-    const response = await fetch(githubUrl(settings, 'posts.json'), {
-      headers: githubHeaders(settings), cache: 'no-store'
-    });
-    if (!response.ok) return;
-    const file = await response.json();
-    const raw = JSON.stringify(parsePosts(decodeGithub(file.content)));
-    if (github !== settings || localStorage.getItem('kintore:posts') === raw) return;
-    localStorage.setItem('kintore:posts', raw);
-    if (['today', 'records', 'coach'].includes(currentMode)) render();
-  } catch {}
+    return parsePlan(localStorage.getItem('kintore:plan'));
+  } catch {
+    return null;
+  }
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden' && github.dirty) pushData();
   // アプリに戻ったときにコーチ便を取り直す（開き直さなくても新着が出る）。
-  if (document.visibilityState === 'visible') fetchFeedback();
+  if (document.visibilityState === 'visible') {
+    if (currentMode === 'today' && displayedDate !== localDate(new Date())) render();
+    fetchFeedback();
+  }
 });
+
 let installEvent;
 let installed = false;
 window.addEventListener('beforeinstallprompt', event => {
@@ -336,12 +354,17 @@ function loadMenu() {
 
 function saveMenu(next) {
   try {
+    localStorage.removeItem('kintore:daily');
+    localStorage.removeItem('kintore:variant');
+    localStorage.removeItem('kintore:swaps');
     localStorage.setItem('kintore:menu', JSON.stringify(next));
+    localStorage.setItem('kintore:manual', JSON.stringify(localDate(new Date())));
   } catch {
     toast('保存できませんでした。容量を確認してください');
     return false;
   }
   menu = next;
+  variant = 'custom';
   return true;
 }
 
@@ -473,12 +496,11 @@ function slidePill(key, pill, to) {
 function renderTabs() {
   tabs.hidden = !['today', 'records', 'detail', 'coach', 'exercises', 'settings'].includes(currentMode);
   tabs.replaceChildren();
-  const current = currentMode === 'detail' ? 'records' : currentMode;
+  const current = currentMode === 'detail' ? 'records' : currentMode === 'exercises' ? 'settings' : currentMode;
   const icons = [
-    ['today', 'ホーム', '<path d="M3 11 12 3.5 21 11M5.5 9.5V20h13V9.5"/>'],
-    ['records', '記録', '<path d="M4 20V14h5V9h5V4h6v16z"/>'],
+    ['today', '今日', '<path d="M3 11 12 3.5 21 11M5.5 9.5V20h13V9.5"/>'],
+    ['records', '進捗', '<path d="M4 20V14h5V9h5V4h6v16z"/>'],
     ['coach', 'コーチ', '<path d="M4 5h16v11H9l-5 4z"/>'],
-    ['exercises', '種目', '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>'],
     ['settings', '設定', '<circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3M5.3 5.3l2.1 2.1M16.6 16.6l2.1 2.1M5.3 18.7l2.1-2.1M16.6 7.4l2.1-2.1"/>']
   ];
   for (const [mode, name, drawing] of icons) {
@@ -504,7 +526,7 @@ function renderTabs() {
   slidePill('tabs', bar, index);
 }
 
-const tabModes = ['today', 'records', 'coach', 'exercises', 'settings'];
+const tabModes = ['today', 'records', 'coach', 'settings'];
 let slide = null;
 let swipeStart = null;
 app.addEventListener('touchstart', event => {
@@ -604,7 +626,7 @@ function markSeen(items) {
 
 const coachLabels = { reply: '返信', nudge: '今夜のメニュー', weekly: '週のまとめ', finding: '発見', reading: '読み物' };
 
-function workoutInsight(today) {
+function workoutInsight(today, daily) {
   const latest = state.sessions.reduce((last, item) =>
     item.sets.length && item.date <= today && (!last || item.date >= last.date) ? item : last, null);
   const card = element('section', '', 'insight');
@@ -612,7 +634,7 @@ function workoutInsight(today) {
   heading.append(coachAvatar(), element('b', '記録からのアドバイス'));
   card.append(heading);
   if (!latest) {
-    card.append(element('p', '初めは、あと少しできそうなところで切り上げよう。次も同じフォームでできる回数がわかれば、そこから伸びを追えるよ。'));
+    card.append(element('p', '初回は同じフォームで繰り返せる回数を記録します。次回から変化を確認できます。'));
     view.append(card);
     return;
   }
@@ -621,7 +643,7 @@ function workoutInsight(today) {
   const body = element('div', '', 'coach-body');
   const ids = [...new Set(latest.sets.map(set => set.exerciseId))];
   const goals = latest.date < today && training?.date !== today && !lightToday()
-    ? challengeOptions(activeMenuExercises(today), today) : [];
+    ? challengeOptions(daily.exercises.map(item => item.exerciseId), today, daily) : [];
   const items = ids.map(id => {
     const ex = state.exercises.find(item => item.id === id);
     const sets = latest.sets.filter(set => set.exerciseId === id);
@@ -646,22 +668,26 @@ function workoutInsight(today) {
     const next = goal?.goal ?? n + 1;
     let advice;
     let offer = false;
-    if (latest.light) {
-      advice = '軽めの日も記録できたね。次は最初のセットで調子を見て、重く感じたら前回と同じくらいで切り上げよう。';
+    if (daily.avoidParts.includes(ex.part)) {
+      advice = ex.part + 'の種目を次回の候補から外しています。';
+    } else if (!availableExercise(ex, daily)) {
+      advice = ex.name + 'を次回の候補から外しています。';
+    } else if (latest.light) {
+      advice = '軽めの日の記録です。通常日の比較には含めません。';
     } else if (delta == null) {
-      advice = (before[i] ? '負荷が変わったね。' : '次に比べる目安ができたね。') +
-        '次も同じ条件で' + n + unit + '、最後までフォームを保てるか試してみよう。';
+      advice = (before[i] ? '前回とは負荷が違います。' : '初回の記録が次の目安になります。') +
+        '次も同じ条件で' + n + unit + '、最後までフォームを保てるか確認します。';
     } else if (delta < 0) {
-      advice = '前回は' + value(ex, before[i]) + unit + '。' + (i ? '次はこのセットの前に休憩を15秒延ばしてみよう。' : '次は少し軽めに始めてみよう。') +
-        'フォームが崩れそうなら、そこで止めてOK。';
+      advice = '前回は' + value(ex, before[i]) + unit + '。' + (i ? '次回はこのセットの前に休憩を15秒延ばしてみてください。' : '次回は少し軽めに始めてください。') +
+        'フォームが崩れそうな場合はそこで止めてください。';
     } else if (delta > 0) {
-      advice = '前回の' + value(ex, before[i]) + unit + 'から' + n + unit + 'に伸びたね。' +
-        (i ? '次も序盤に飛ばしすぎず、このセットで' : '次は同じフォームでもう一度') + n + unit + 'を狙おう。';
+      advice = '前回の' + value(ex, before[i]) + unit + 'から' + n + unit + 'に伸びました。' +
+        (i ? '次も序盤に飛ばしすぎず、このセットで' : '次は同じフォームでもう一度') + n + unit + 'を目指します。';
     } else if (next <= (ex.type === 'time' ? 600 : 200)) {
       advice = '前回と同じ' + n + unit + '。' + (i ? '1セット目はそのままで、次はここだけ' : '次は余裕があれば') +
-        next + unit + 'を狙ってみよう。';
+        next + unit + 'を目指します。';
       offer = !!goal;
-    } else advice = '前回と同じ記録だね。次も一定のペースで、最後までフォームを保とう。';
+    } else advice = '前回と同じ記録です。次も一定のペースで、最後までフォームを保ちます。';
     body.replaceChildren(element('h2', ex.name + (load ? ' ・ ' + load : '')),
       element('strong', result), element('p', advice));
     if (offer) body.append(action(next + unit + 'を目標にする', () => {
@@ -680,26 +706,39 @@ function workoutInsight(today) {
   view.append(card);
 }
 
-function renderCoach() {
+function transferText(ex, transfer) {
+  const t = transfer;
+  return shortDate(t.fromDate) + ' ' + t.fromLoadLabel + ' ' + t.fromValue + unit(ex) +
+    ' → ' + shortDate(t.toDate) + ' ' + t.toLoadLabel + ' ' + t.toValue + unit(ex);
+}
+
+function coachPrinciples() {
+  const { sheet, content } = homeSheet('指導の根拠');
+  sheet.classList.add('coach-sheet');
+  content.append(element('h3', '研究で確認されたこと'));
+  for (const source of COACH_PRINCIPLES.research) {
+    const link = element('a', source.title);
+    link.href = source.url;
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+    content.append(element('p', source.text), link);
+  }
+  content.append(element('h3', 'このアプリの決め方'));
+  for (const rule of COACH_PRINCIPLES.rules) content.append(element('p', rule));
+}
+
+function coachHistory(repliesOnly) {
   const now = new Date();
   const { posts, seen } = coachFeed();
   const unread = new Set(unreadPosts(posts, seen).map(post => post.id));
-  const timeline = coachTimeline(state, posts);
-  const connected = configured();
-  const waiting = connected && coachWaitingNote(timeline, now);
-  view.append(element('h1', 'コーチ', 'h1'));
-  const today = localDate(now);
-  const lastPost = posts[0]?.at.slice(0, 10) ?? '';
-  if ((!connected && !posts.length) ||
-      (!unread.size && state.sessions.some(s => s.sets.length && s.date > lastPost && s.date <= today))) {
-    workoutInsight(today);
-  }
+  const timeline = coachTimeline(state, posts).filter(item => !repliesOnly || item.kind === 'reply');
+  const pending = unrepliedCoachItems(state, posts);
+  const waiting = new Set(pending.map(item => item.id));
+  const next = configured() && coachWaitingNote(pending, now);
+  const { content, sheet } = homeSheet(repliesOnly ? 'コーチからの返信' : '過去のやり取り');
+  sheet.classList.add('coach-sheet', 'history-sheet');
   if (!timeline.length) {
-    if (!view.querySelector('.insight')) {
-      const empty = element('div', '', 'empty');
-      empty.append(emptyIllustration(true), element('b', connected ? 'まだやり取りはありません' : '振り返りメモ'));
-      view.append(empty);
-    }
+    content.append(element('p', repliesOnly ? 'まだ返信はありません。' : 'まだやり取りはありません。', 'empty'));
   } else {
     const list = element('div', '', 'tl');
     for (const item of timeline) {
@@ -708,7 +747,7 @@ function renderCoach() {
       const body = element('div');
       const who = element('p', coach ? 'コーチ' : '自分', 'who');
       // アイコンは名前の行の左に置く（並び順は CSS の order）
-      who.append(coach ? coachAvatar() : element('span', '私', 'av me'));
+      who.append(coach ? coachAvatar() : element('span', '自分', 'av me'));
       if (coach && unread.has(item.id)) who.append(element('i', '', 'dot'));
       who.append(element('small', coachTimeLabel(item.at, now) +
         (item.kind === 'memo' ? ' ・ トレーニングのメモ' : item.kind === 'reflection' ? ' ・ 振り返り' : '')));
@@ -731,13 +770,79 @@ function renderCoach() {
       }
       row.append(body);
       list.append(row);
-      if (!coach && waiting?.id === item.id) list.append(element('p', waiting.text, 'note'));
+      if (!coach && waiting.has(item.id)) {
+        list.append(element('p', next?.id === item.id ? next.text : '返信待ちです。', 'note'));
+      }
     }
-    view.append(list);
+    content.append(list);
+  }
+  markSeen(timeline.filter(item => Object.hasOwn(coachLabels, item.kind)));
+  render();
+}
+
+let coachDraft = '';
+
+function renderCoach() {
+  const today = localDate(new Date());
+  const plan = loadPlan();
+  const daily = buildDailyPlan(state, plan, today);
+  const active = daily.status === 'ready';
+  const counts = weeklyPartSets(state, today);
+  const priority = active ? plan.priority : state.settings.coach?.priorityParts ?? [];
+  const strategy = element('section', '', 'strategy');
+  strategy.append(element('small', '今の方針'),
+    element('h2', active ? plan.phase.goal : planStatus(daily.status) + ' ・ 暫定メニュー'));
+  if (priority.length) {
+    const facts = priority.map(part => {
+      const goal = active ? plan.phase.weeklySets[part] : null;
+      return part + 'は' + (counts[part] ?? 0) + (goal == null ? '' : ' / ' + goal) + 'セット';
+    });
+    strategy.append(element('b', '今週の優先部位　' + priority.join('・')),
+      element('p', facts.join('、') + 'です。'));
+    const remaining = priority.filter(part => active && !daily.avoidParts.includes(part) &&
+      (counts[part] ?? 0) < plan.phase.weeklySets[part]);
+    if (remaining.length) {
+      const gaps = remaining.map(part => part + 'はあと' + (plan.phase.weeklySets[part] - (counts[part] ?? 0)) + 'セット');
+      strategy.append(element('p', '週の目安まで、' + gaps.join('、') + 'です。'));
+    }
+  }
+  if (!priority.length || !daily.exercises.length) strategy.append(element('p', daily.reason));
+  else if (daily.avoidParts.length) strategy.append(element('p', daily.avoidParts.join('・') + 'を除外しています。'));
+  const review = element('section', '', 'review');
+  review.append(element('h2', '今回の見直し'));
+  if (active && plan.review) {
+    review.append(element('strong', plan.review.decision), element('p', plan.review.reason));
+  } else review.append(element('p', plan && !active
+    ? '現在は計画期間外です。' : '見直しの内容はまだ届いていません。'));
+  const latest = state.exercises.map(ex => ({ ex, change: latestLoadTransfer(state, ex.id, today) }))
+    .filter(row => row.change).sort((a, b) => b.change.toDate.localeCompare(a.change.toDate))[0];
+  if (latest) review.append(element('p', latest.ex.name + '　' + transferText(latest.ex, latest.change), 'transfer'));
+  if (active && plan.reviewOn) review.append(element('p', '次の見直し　' + shortDate(plan.reviewOn), 'next'));
+  view.append(element('h1', 'コーチ', 'h1'), strategy, review);
+  const { posts, seen } = coachFeed();
+  const unread = unreadPosts(posts, seen);
+  const replies = unread.filter(post => post.kind === 'reply').length;
+  function link(label, open, count = 0) {
+    const button = action(label, open, 'coach-link');
+    if (count) button.append(element('b', '未読 ' + count + '件'));
+    button.append(element('span', '›', 'chev'));
+    view.append(button);
+  }
+  link('コーチからの返信', () => coachHistory(true), replies);
+  link('過去のやり取り', () => coachHistory(false), unread.length - replies);
+  link('指導の根拠', coachPrinciples);
+  const waiting = unrepliedCoachItems(state, posts).length;
+  if (waiting) view.append(element('p', waiting + '件の返信待ちです。', 'note'));
+  const connected = configured();
+  const lastPost = posts[0]?.at.slice(0, 10) ?? '';
+  if ((!connected && !posts.length) ||
+      (!unread.length && state.sessions.some(s => s.sets.length && s.date > lastPost && s.date <= today))) {
+    workoutInsight(today, dailyMenu(today));
   }
   dock.className = 'press compose';
   const input = element('textarea');
   input.rows = 1;
+  input.value = coachDraft;
   input.placeholder = connected ? 'コーチに書く…' : '振り返りを書く…';
   input.maxLength = 1000;
   input.setAttribute('aria-label', connected ? 'コーチに書く' : '振り返りを書く');
@@ -752,18 +857,272 @@ function renderCoach() {
       state[key] = previous;
       return;
     }
-    input.value = '';
+    coachDraft = '';
     render();
   }, 'send');
-  send.disabled = true;
+  send.disabled = !coachDraft.trim();
   input.addEventListener('input', () => {
-    send.disabled = !input.value.trim();
+    coachDraft = input.value;
+    send.disabled = !coachDraft.trim();
     input.style.height = 'auto';
     input.style.height = `${input.scrollHeight}px`;
   });
   dock.append(input, send);
-  markSeen(timeline.filter(item => Object.hasOwn(coachLabels, item.kind)));
+  if (coachDraft) input.style.height = input.scrollHeight + 'px';
   fetchFeedback();
+}
+
+let displayedDate;
+let variant = 'standard';
+let variantDate = localDate(new Date());
+try {
+  const saved = JSON.parse(localStorage.getItem('kintore:variant'));
+  if (saved?.date === variantDate && ['short', 'alt'].includes(saved.variant)) variant = saved.variant;
+  if (JSON.parse(localStorage.getItem('kintore:manual')) === localDate(new Date())) variant = 'custom';
+} catch {}
+
+function lastReport(today) {
+  return state.sessions.filter(s => s.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date)).at(-1);
+}
+
+// 再開用の入力状態とは別に、終了した日の確定メニューを残す。
+function saveDaily(session, daily) {
+  localStorage.setItem('kintore:daily', JSON.stringify({ date: session.date, sessionId: session.id, daily }));
+}
+
+function finishedMenu(today) {
+  try {
+    const saved = JSON.parse(localStorage.getItem('kintore:daily'));
+    if (saved?.date !== today || !state.sessions.some(s => s.date === today && s.id === saved.sessionId && s.sets.length)) return;
+    const daily = saved.daily;
+    const exclusions = exerciseExclusions(state, today);
+    if (!validDaily(daily) || ['avoidParts', 'jointExercises'].some(key =>
+      JSON.stringify(daily[key]) !== JSON.stringify(exclusions[key]))) return;
+    daily.exercises = daily.exercises.filter(item =>
+      availableExercise(state.exercises.find(ex => ex.id === item.exerciseId), exclusions));
+    return daily;
+  } catch {}
+}
+
+function dailyMenu(today, initialSets) {
+  const finished = finishedMenu(today);
+  if (finished) return finished;
+  if (variantDate !== today && variant !== 'custom') variant = 'standard';
+  if (variant === 'custom') {
+    try {
+      if (JSON.parse(localStorage.getItem('kintore:manual')) !== today) variant = 'standard';
+    } catch {}
+  }
+  // avoidParts は指定しなければ、直近の違和感回答（解除の [] を含む）を使う。
+  const daily = buildDailyPlan(state, loadPlan(), today, { variant });
+  if (variant !== 'custom') return applyTodaySwaps(daily, today);
+  const light = lightToday();
+  const exercises = activeMenuExercises(today).flatMap(exerciseId => {
+    const ex = resolvePlanExercise(state, { exerciseId });
+    if (!ex || !availableExercise(state.exercises.find(e => e.id === exerciseId), daily)) return [];
+    const previous = prefill(state, exerciseId, today);
+    const initial = rows(previous, light ? 1 : initialSets ?? plannedSets(exerciseId, today) ?? previous.length);
+    return [{ ...ex, sets: initial.length, initial, targets: initial.map(set => value(ex, set)) }];
+  });
+  return applyTodaySwaps({ ...daily, variant, planId: null, exercises, light }, today);
+}
+
+const preferences = [['prefer', '優先'], [undefined, '標準'], ['less', '控えめ'], ['avoid', '除外']];
+
+function setPreference(ex, preference) {
+  if (preference) ex.preference = preference;
+  else delete ex.preference;
+}
+
+function savePreference(ex, preference) {
+  const previous = ex.preference;
+  const added = !state.exercises.includes(ex);
+  if (added) state.exercises.push(ex);
+  setPreference(ex, preference);
+  if (save()) return true;
+  if (added) state.exercises.pop();
+  setPreference(ex, previous);
+  return false;
+}
+
+// 入れ替えは当日限り。元のテンプレートやコーチの計画には書き込まない。
+function todaySwaps(today, daily) {
+  const key = JSON.stringify([today, daily.planId, daily.variant]);
+  try {
+    const saved = JSON.parse(localStorage.getItem('kintore:swaps'));
+    if (saved?.key === key && Array.isArray(saved.moves)) return saved;
+  } catch {}
+  return { key, moves: [] };
+}
+
+function swappedItem(daily, exerciseId, sets, today) {
+  const plan = loadPlan();
+  if (daily.variant !== 'custom') {
+    return replacementPrescription(state, exerciseId, sets, today, plan?.id === daily.planId ? plan : null);
+  }
+  const ex = resolvePlanExercise(state, { exerciseId });
+  const initial = rows(prefill(state, exerciseId, today), sets);
+  return { ...ex, sets, initial, targets: initial.map(set => value(ex, set)) };
+}
+
+function fitSwaps(daily, completed) {
+  if (daily.variant === 'custom') return daily;
+  return { ...daily, ...fitDailyPlan(daily.exercises, daily.variant, state.settings, completed) };
+}
+
+function applyTodaySwaps(daily, today) {
+  const { moves } = todaySwaps(today, daily);
+  if (!moves.length) return daily;
+  for (const move of moves) {
+    const source = daily.exercises.find(item => item.exerciseId === move?.from);
+    const ex = state.exercises.find(ex => ex.id === move?.to);
+    if (!source || !availableExercise(ex, daily) || ex.part !== source.part) continue;
+    const count = Number.isSafeInteger(move.sets) && move.sets > 0 ? Math.min(source.sets, move.sets) : source.sets;
+    if (ex.id === move.from) {
+      source.sets = count;
+      source.targets = source.targets.slice(0, count);
+      if (source.initial) source.initial = source.initial.slice(0, count);
+      continue;
+    }
+    const next = swappedItem(daily, ex.id, count, today);
+    next.swappedFrom = move.from;
+    // ライブラリから追加した直後は暫定メニューにも同じ種目が入ることがある。
+    daily.exercises = daily.exercises.filter(item => item.exerciseId !== ex.id)
+      .map(item => item === source ? next : item);
+  }
+  return fitSwaps(daily, state.sessions.find(s => s.date === today)?.sets);
+}
+
+function swapExercise(daily, item, id, entry) {
+  const today = localDate(new Date());
+  const session = state.sessions.find(s => s.date === today);
+  const done = session?.sets.filter(set => set.exerciseId === item.exerciseId).length ?? 0;
+  const sets = (entry?.goal ?? item.sets) - done;
+  if (sets <= 0) return false;
+  const from = item.swappedFrom ?? item.exerciseId;
+  const next = { ...swappedItem(daily, id, sets, today), swappedFrom: from };
+  const items = [...daily.exercises];
+  const position = items.indexOf(item);
+  if (position < 0) items.push(next);
+  else if (done) {
+    // 実施分の種目と判定目標はそのままに、未実施分だけを置き換える。
+    const finished = { ...item, sets: done, targets: item.targets.slice(0, done) };
+    if (item.initial) finished.initial = item.initial.slice(0, done);
+    items.splice(position, 1, finished, next);
+  } else items[position] = next;
+  const updated = fitSwaps({ ...daily, exercises: items }, session?.sets);
+  const replacement = updated.exercises.find(ex => ex.exerciseId === id);
+  if (!replacement) {
+    toast('残り時間に収まる種目を選んでください。');
+    return false;
+  }
+  const saved = todaySwaps(today, daily);
+  saved.moves = saved.moves.filter(move => move?.from !== from);
+  if (from !== id || done) saved.moves.push({ from, to: id, sets });
+  try {
+    if (!entry && session?.sets.length) saveDaily(session, updated);
+    else localStorage.setItem('kintore:swaps', JSON.stringify(saved));
+  } catch {
+    toast('入れ替えを保存できませんでした。');
+    return false;
+  }
+  if (!entry) return true;
+
+  const oldIds = new Set(daily.exercises.map(ex => ex.exerciseId));
+  const index = training.entries.indexOf(entry);
+  training.entries.splice(index + (done ? 1 : 0), done ? 0 : 1, prescribedEntry(replacement));
+  if (training.daily) training.daily = updated;
+  // 後続の種目が短くなっても、入力済みの値や途中追加した種目は維持する。
+  training.entries = training.entries.filter(e => {
+    if (done && e === entry) {
+      entry.goal = done;
+      entry.sets.length = done;
+      return true;
+    }
+    if (!oldIds.has(e.id)) return true;
+    const goal = updated.exercises.find(ex => ex.exerciseId === e.id)?.sets;
+    if (!goal) return false;
+    if (goal < e.goal) {
+      e.goal = goal;
+      e.sets.length = goal;
+      if (e.adjusted) e.adjusted.length = goal;
+    }
+    return true;
+  });
+  training.index = training.entries.findIndex(e => e.id === id);
+  if (training.focus && !training.entries.some(e => e.id === training.focus.id && e.goal > training.focus.index)) {
+    training.focus = null;
+  }
+  dismissVerdict();
+  return true;
+}
+
+function swapButton(daily, item, entry) {
+  const button = action('⇄', () => {
+    const { sheet, content } = homeSheet(item.name);
+    const source = state.exercises.find(ex => ex.id === item.exerciseId) ?? item.newExercise;
+    choices(content, '相性', preferences, source.preference, preference => {
+      if (!savePreference(source, preference)) return;
+      sheet.close();
+      render();
+    });
+    const today = localDate(new Date());
+    const excluded = entry ? training.entries.map(e => e.id) : daily.exercises.map(ex => ex.exerciseId);
+    const session = state.sessions.find(s => s.date === today);
+    excluded.push(...(session?.sets.map(set => set.exerciseId) ?? []));
+    if (entry && completedSets(entry) >= entry.goal) return;
+    const options = swapCandidates(state, source.id, { today, source, excludeIds: excluded });
+    const more = library.filter(ex => ex.part === source.part && !daily.avoidParts?.includes(ex.part) &&
+      !sameExercise(source, ex) &&
+      (ex.type !== 'band' || state.bands.length) && !state.exercises.some(e => sameExercise(e, ex)) &&
+      !daily.exercises.some(e => sameExercise(e, ex)));
+    content.append(element('h3', entry && completedSets(entry) ? '残りのセットを入れ替える' : '入れ替える'));
+    if (!options.length && !more.length) content.append(element('p', '同じ部位の候補がありません。'));
+    for (const ex of [...options, ...more]) {
+      const pick = action(ex.name, () => {
+        const id = ex.id ?? addExercises([ex], false)?.[0];
+        if (!id || !swapExercise(daily, item, id, entry)) return;
+        sheet.close();
+        render();
+      }, 'row');
+      content.append(pick);
+    }
+  }, 'pill swap');
+  button.setAttribute('aria-label', item.name + 'の入れ替え・相性');
+  return button;
+}
+
+function menuRow(row, daily, id, resume = false) {
+  const entry = resume ? training.entries.find(e => e.id === id) : null;
+  const item = daily.exercises.find(ex => ex.exerciseId === id) ?? resolvePlanExercise(state, { exerciseId: id });
+  if (!item) return row;
+  const group = element('div', '', 'swap-row');
+  group.append(row, swapButton(daily, item, entry));
+  return group;
+}
+
+function chooseVariant(next) {
+  variantDate = localDate(new Date());
+  try {
+    localStorage.removeItem('kintore:daily');
+    localStorage.setItem('kintore:variant', JSON.stringify({ date: variantDate, variant: next }));
+    localStorage.removeItem('kintore:manual');
+    localStorage.removeItem('kintore:light');
+  } catch {
+    toast('保存できませんでした');
+    return;
+  }
+  variant = next;
+  render();
+}
+
+function unit(ex) {
+  return ex.type === 'time' ? '秒' : '回';
+}
+
+function planStatus(status) {
+  return { waiting: '計画未着', upcoming: '計画開始前', ended: '計画期間終了' }[status];
 }
 
 function menuName() {
@@ -817,12 +1176,15 @@ function showLibrary(plan, { count, onAdded, replace, part } = {}) {
   let filter = part ?? replace?.exercise.part ?? 'すべて';
   if (replace) sheet.classList.add('replacing');
   const typeName = item => exerciseTypes.find(([type]) => type === item.type)[1];
-  const choices = library.filter(item => item.type !== 'band' || state.bands.length);
+  const exclusions = exerciseExclusions(state, localDate(new Date()));
+  const choices = library.filter(item => (item.type !== 'band' || state.bands.length) &&
+    ((!plan && currentMode !== 'train') || availableExercise(
+      state.exercises.find(ex => !ex.archived && sameExercise(ex, item)) ?? item, exclusions)));
   const commit = action('', () => {
     if (!chosen.size) return;
     const ids = addExercises([...chosen], plan);
     if (!ids) return;
-    if (plan) window.addEventListener('popstate', () => startWorkout(false, count), { once: true });
+    if (plan) window.addEventListener('popstate', () => startWorkout(dailyMenu(localDate(new Date()), count)), { once: true });
     if (onAdded) onAdded(ids);
     sheet.close();
     if (!plan) {
@@ -932,7 +1294,7 @@ function welcome() {
   const selected = () => starterDrafts[starterIndex].filter(row => row.selected).map(row => row.exercise);
   const begin = action('', () => {
     const items = selected();
-    if (items.length && addExercises(items, true)) startWorkout(false, starterCount);
+    if (items.length && addExercises(items, true)) startWorkout(dailyMenu(localDate(new Date()), starterCount));
   }, 'go');
   function update() {
     const n = selected().length;
@@ -977,13 +1339,15 @@ function welcome() {
 function planToday() {
   const today = localDate(new Date());
   const parts = weekStats(state, today).partSets;
+  const exclusions = exerciseExclusions(state, today);
   const { sheet, content } = homeSheet('おまかせメニュー');
   sheet.classList.add('planner');
   let place = 'home';
   let count = lightToday() ? 1 : 2;
   let pool, selected;
   function choose() {
-    pool = routineChoices(place, parts);
+    pool = routineChoices(place, parts).filter(item => availableExercise(
+      state.exercises.find(ex => !ex.archived && sameExercise(ex, item)) ?? item, exclusions));
     selected = pool.filter((item, i) => i === 0 || pool[i - 1].part !== item.part).slice(0, 3);
   }
   const apply = action('', () => {
@@ -1033,7 +1397,8 @@ function planToday() {
       }
       content.append(sizes);
     }
-    apply.textContent = 3 * count + 'セットで決定';
+    apply.disabled = !selected.length;
+    apply.textContent = selected.length ? selected.length * count + 'セットで決定' : '候補がありません';
   }
   choose();
   draw();
@@ -1046,11 +1411,12 @@ function templateCount(template, id) {
 
 function chooseRoutine() {
   const today = localDate(new Date());
+  const exclusions = exerciseExclusions(state, today);
   const { sheet, content } = homeSheet('メニュー');
   for (const template of [null, ...state.templates]) {
     const choice = template ? { kind: 'template', templateId: template.id } : { kind: 'same' };
     const moves = menuExercises(state, choice, today)
-      .map(id => state.exercises.find(ex => ex.id === id && !ex.archived)).filter(Boolean);
+      .map(id => state.exercises.find(ex => ex.id === id && availableExercise(ex, exclusions))).filter(Boolean);
     if (!moves.length) continue;
     const button = action('', () => {
       if (!saveMenu(choice)) return;
@@ -1059,7 +1425,7 @@ function chooseRoutine() {
     }, 'jl routine');
     const count = moves.reduce((n, ex) => n + (lightToday() ? 1 :
       templateCount(template, ex.id) ?? prefill(state, ex.id, today).length), 0);
-    button.setAttribute('aria-pressed', String(menu.kind === choice.kind && menu.templateId === choice.templateId));
+    button.setAttribute('aria-pressed', String(variant === 'custom' && menu.kind === choice.kind && menu.templateId === choice.templateId));
     const text = element('span', template?.name ?? '前回と同じ');
     text.append(element('small', moves.map(ex => ex.name).join(' ・ ')));
     button.append(text, element('span', count + 'セット', 'routine-count'));
@@ -1130,16 +1496,20 @@ function plannedSets(id, today) {
 // A single personal challenge follows the workout, including a resumed session.
 const pencilIcon = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16 12-12 4 4-12 12H4z M14 6l4 4"/></svg>';
 let focusPick;
-function challengeOptions(ids, date) {
+function challengeOptions(ids, date, daily) {
   const options = [];
   for (const id of ids) {
     const ex = state.exercises.find(item => item.id === id);
+    if (!ex) continue;
+    const prescription = daily?.exercises.find(item => item.exerciseId === id);
     const before = previousSetsFor(ex, date);
-    const count = plannedSets(id, date) ?? before.length;
+    const count = prescription?.sets ?? plannedSets(id, date) ?? before.length;
     const first = line(state, id, date);
     before.slice(0, count).forEach((set, index) => {
       const old = value(ex, set);
-      const goal = index ? old + 1 : first.value;
+      if (prescription?.load && (ex.type === 'weight' && set.kg !== prescription.load.kg ||
+          ex.type === 'band' && set.bandId !== prescription.load.bandId)) return;
+      const goal = index ? old + 1 : prescription?.load ? prescription.targets[0] : first.value;
       if (!goal || goal <= old || goal > (ex.type === 'time' ? 600 : 200)) return;
       options.push({ id, index, old, goal, kg: set.kg, bandId: set.bandId });
     });
@@ -1203,7 +1573,7 @@ function challengePanel(pick, sets, options) {
   return panel;
 }
 
-function completedHome(today, sets, ids) {
+function completedHome(today, sets, daily) {
   const done = new Map();
   for (const set of sets) {
     if (!done.has(set.exerciseId)) done.set(set.exerciseId, []);
@@ -1235,25 +1605,27 @@ function completedHome(today, sets, ids) {
     recap.append(row);
   }
   view.append(recap);
-  const pending = ids.map(id => ({ id, count: done.get(id)?.length ?? 0,
-    goal: plannedSets(id, today) ?? prefill(state, id, today).length })).filter(item => item.count < item.goal);
+  if (daily.variant === 'custom') view.append(action('計画に戻す', () => chooseVariant('standard'), 'pill'));
+  if (daily.avoidParts.length) view.append(element('p', daily.avoidParts.join('・') + 'を除外しています。', 'why'));
+  const pending = daily.exercises.map(ex => ({ id: ex.exerciseId, name: ex.name, part: ex.part,
+    count: done.get(ex.exerciseId)?.length ?? 0, goal: ex.sets })).filter(item => item.count < item.goal);
   if (pending.length) {
     const head = element('div', '', 'head');
     head.append(element('b', '残り' + pending.reduce((sum, p) => sum + p.goal - p.count, 0) + 'セット'),
       action('種目を変える', () => changeMenu(), 'pill'));
     const lines = element('div', '', 'lines');
-    for (const { id, count, goal } of pending) {
-      const ex = state.exercises.find(item => item.id === id);
-      const row = action('', () => startWorkout(lightToday(), undefined, id), 'ln tap icon pending-row');
+    for (const ex of pending) {
+      const { id, count, goal } = ex;
+      const row = action('', () => startWorkout(daily, today, id), 'ln tap icon pending-row');
       row.append(partBadge(ex.part), element('span', ex.name, 'name'),
         element('b', count + ' / ' + goal), element('span', '›', 'chev'));
-      lines.append(row);
+      lines.append(menuRow(row, daily, id));
     }
     view.append(head, lines);
   }
   const launch = element('div', '', 'launch post-launch');
-  launch.append(action('＋ 種目を追加', () => selectTab('exercises'), pending.length ? 'pill suggest' : 'go'));
-  if (pending.length) launch.append(action('続きから', () => startWorkout(), 'go'));
+  launch.append(action('＋ 種目を追加', () => go('exercises', { from: 'today' }), pending.length ? 'pill suggest' : 'go'));
+  if (pending.length) launch.append(action('続きから', () => startWorkout(daily, today), 'go'));
   else launch.prepend(action('種目を変える', () => changeMenu(), 'pill suggest'));
   dock.append(launch);
 }
@@ -1261,12 +1633,15 @@ function completedHome(today, sets, ids) {
 function renderToday() {
   view.replaceChildren();
   dock.replaceChildren();
-  if (!state.exercises.length && !state.sessions.length) {
+  const now = new Date();
+  const today = localDate(now);
+  displayedDate = today;
+  const resume = training?.date === today;
+  const daily = resume && training.daily ? training.daily : dailyMenu(today);
+  if (!state.exercises.length && !state.sessions.length && !daily.exercises.length) {
     welcome();
     return;
   }
-  const now = new Date();
-  const today = localDate(now);
   const date = element('div', '', 'date');
   date.append(element('span',
     now.getMonth() + 1 + '月' + now.getDate() + '日 ' + '日月火水木金土'[now.getDay()] + '曜', 'k'));
@@ -1276,13 +1651,11 @@ function renderToday() {
   date.append(total);
   view.append(date);
 
-  const resume = training?.date === today;
   const todaySets = state.sessions.filter(s => s.date === today).flatMap(s => s.sets);
-  const ids = resume ? training.entries.map(entry => entry.id) : activeMenuExercises(today);
   if (!resume && todaySets.length) {
     focusPick = null;
-    completedHome(today, todaySets, ids);
-  } else renderPlan(resume, today, todaySets, ids);
+    completedHome(today, todaySets, daily);
+  } else renderPlan(resume, today, todaySets, daily);
 
   const news = element('div', '', 'feed');
   weekHeading(news, today);
@@ -1306,15 +1679,18 @@ function renderToday() {
   fetchFeedback();
 }
 
-function renderPlan(resume, today, todaySets, ids) {
+function renderPlan(resume, today, todaySets, daily) {
+  const manual = daily.variant === 'custom' || (resume && !training.daily);
+  const ids = resume ? training.entries.map(entry => entry.id) : daily.exercises.map(item => item.exerciseId);
+  const focus = [...new Set(daily.exercises.map(item => item.part))];
   const head = element('div', '', 'head');
   const hello = !resume && state.templates.length
     ? action('', chooseRoutine, 'hello pill routine-picker') : element('p', '', 'hello');
   const copied = menu.kind === 'custom' && menu.copiedOn === today && typeof menu.sourceDate === 'string';
   const plannedCount = resume ? training.entries.reduce((n, entry) => n + entry.goal, 0)
-    : ids.reduce((n, id) => n + (plannedSets(id, today) ?? prefill(state, id, today).length), 0);
+    : daily.exercises.reduce((n, item) => n + item.sets, 0);
   const title = resume ? '途中から再開' : !ids.length ? 'メニューを選択' :
-    menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
+    !manual ? focus.join('と') : menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
     copied ? shortDate(menu.sourceDate) + 'のメニュー' : menu.kind === 'custom' ? '今日のメニュー' : menuName();
   hello.textContent = title;
   const picker = action('種目を変える', () => changeMenu(), 'pill');
@@ -1326,7 +1702,7 @@ function renderPlan(resume, today, todaySets, ids) {
   head.append(hello);
   if (!resume) head.append(picker);
   if (!resume && !todaySets.length && !lightToday()) {
-    const options = challengeOptions(ids, today);
+    const options = challengeOptions(ids, today, daily);
     focusPick = options.find(item => item.id === focusPick?.id && item.index === focusPick.index)
       ?? options.find(item => item.index === 1) ?? options[0];
     if (focusPick) view.append(challengePanel(focusPick, [], options));
@@ -1334,6 +1710,24 @@ function renderPlan(resume, today, todaySets, ids) {
     view.append(challengePanel(training.focus, todaySets));
   } else focusPick = null;
   view.append(head);
+  if (!manual) {
+    if (daily.status !== 'ready') view.append(element('p', planStatus(daily.status) + ' ・ 暫定メニュー', 'k'));
+    view.append(element('p', daily.reason, 'why'));
+  }
+  if (!resume) {
+    if (manual) {
+      view.append(action('計画に戻す', () => chooseVariant('standard'), 'pill'));
+      if (daily.avoidParts.length) view.append(element('p', daily.avoidParts.join('・') + 'を除外しています。', 'why'));
+    } else {
+      const choices = element('div', '', 'seg variants');
+      for (const [key, label] of [['standard', '標準'], ['short', '短縮 10分'], ['alt', '別部位']]) {
+        const button = action(label, () => chooseVariant(key), daily.variant === key ? 'on' : '');
+        button.setAttribute('aria-pressed', String(daily.variant === key));
+        choices.append(button);
+      }
+      view.append(choices);
+    }
+  }
   if (resume) {
     const entry = currentEntry();
     const exercise = state.exercises.find(ex => ex.id === entry.id);
@@ -1350,12 +1744,12 @@ function renderPlan(resume, today, todaySets, ids) {
   if (ids.length) {
     const column = element('div', '', 'menu-caption');
     column.append(element('span', ids.length + '種目 ・ ' + plannedCount + 'セット' +
-      ((resume ? training.light : lightToday()) ? ' ・ 軽め' : '')),
+      ((resume ? training.light : daily.light) ? ' ・ 軽め' : manual ? '' : ' ・ 約' + daily.estimatedMinutes + '分')),
       element('span', '1セット目の目標'));
     view.append(column);
   }
 
-  if (!state.exercises.some(ex => !ex.archived)) {
+  if (manual && !ids.length && !state.exercises.some(ex => !ex.archived)) {
 
     dock.append(action('＋ 新しい種目',
       () => go('exercise-editor', { addToMenu: true }), 'go'));
@@ -1367,6 +1761,24 @@ function renderPlan(resume, today, todaySets, ids) {
       lines.append(hint);
     }
     for (const id of ids) {
+      const item = !manual && daily.exercises.find(ex => ex.exerciseId === id);
+      if (item) {
+        const row = action('', () => {
+          if (!item.isNew || resume) return go('detail', { id, from: 'today' });
+          const { content } = homeSheet(item.name);
+          content.append(element('h3', 'フォームの要点'), element('p', item.cue || '要点は未登録です。'),
+            element('p', '目安　' + item.targets.join(' / ') + unit(item)));
+        }, 'ln prescription');
+        row.dataset.exerciseId = id;
+        const name = element('span', item.name, 'name');
+        if (item.isNew && !resume) name.append(element('b', '新種目', 'new'));
+        name.append(element('small', (loadText(item, item.load) || '自重') + ' ・ ' + item.sets + 'セット'));
+        const aim = element('span', '目安 ', 'aim');
+        aim.append(element('b', String(item.targets[0]), 'num'), document.createTextNode(unit(item)));
+        row.append(partBadge(item.part), name, aim);
+        lines.append(menuRow(row, daily, id, resume));
+        continue;
+      }
       const ex = state.exercises.find(item => item.id === id);
       const target = line(state, id, today);
       const [previous] = recent(state, id, today, 1);
@@ -1393,10 +1805,11 @@ function renderPlan(resume, today, todaySets, ids) {
         if (ex.type === 'time') number.append(element('small', '秒'));
       }
       row.append(partBadge(ex.part), name, miniChart(id), number, element('span', '›', 'chev'));
-      lines.append(row);
+      lines.append(menuRow(row, daily, id, resume));
     }
     view.append(lines);
-    const start = action(resume ? '続きから' : '始める', () => resume ? go('train') : startWorkout(), 'go');
+    const start = action(resume ? '続きから' : '始める', () => resume ? go('train') : startWorkout(daily, today), 'go');
+    start.disabled = !resume && !manual && !ids.length;
     if (resume) dock.append(start);
     else {
       const launch = element('div', '', 'launch');
@@ -1452,8 +1865,11 @@ function homeSheet(title) {
 
 function changeMenu(onSelect) {
   const today = localDate(new Date());
-  let draft = { ...menu };
-  let selected = menuExercises(state, menu, today)
+  const daily = dailyMenu(today);
+  let draft = variant === 'custom' ? { ...menu } : {
+    kind: 'custom', exerciseIds: daily.exercises.filter(item => !item.isNew).map(item => item.exerciseId)
+  };
+  let selected = menuExercises(state, draft, today)
     .filter(id => state.exercises.some(ex => ex.id === id && !ex.archived));
   let light = lightToday();
   const { sheet, content } = homeSheet('今日の種目');
@@ -1484,7 +1900,9 @@ function changeMenu(onSelect) {
     content.append(chips);
     const options = element('div', '', 'menu-options');
     content.append(options);
-    const active = state.exercises.filter(ex => !ex.archived);
+    const active = state.exercises.filter(ex => availableExercise(ex, daily));
+    selected = selected.filter(id => active.some(ex => ex.id === id));
+    if (daily.avoidParts.length) content.append(element('p', daily.avoidParts.join('・') + 'を除外しています。'));
     if (active.length >= 8) {
       const query = element('input');
       query.type = 'search';
@@ -1529,7 +1947,7 @@ function changeMenu(onSelect) {
     options.append(action('＋ 新しい種目を作る', () => {
       // シートの履歴を戻してから編集画面を積む。
       window.addEventListener('popstate',
-        () => go('exercise-editor', { addToMenu: true }), { once: true });
+        () => go('exercise-editor', { addToMenu: true, selected }), { once: true });
       sheet.close();
     }, 'addrow'));
     const toggle = action('軽めの日（各1セット）', () => {
@@ -1573,9 +1991,10 @@ let stopCounter = () => {};
 
 function saveTraining() {
   try {
-    if (training) {
+    if (training && currentMode !== 'summary') {
       localStorage.setItem('kintore:training', JSON.stringify({ training, rest }));
     } else {
+      if (training?.daily && trainingSession()?.sets.length) saveDaily(trainingSession(), training.daily);
       localStorage.removeItem('kintore:training');
     }
     return true;
@@ -1585,11 +2004,19 @@ function saveTraining() {
   }
 }
 
+function validDaily(daily) {
+  return Array.isArray(daily?.exercises) && daily.exercises.length && Array.isArray(daily.avoidParts) &&
+    daily.exercises.every(item => item && Array.isArray(item.targets) &&
+      item.targets.length && item.targets.every(Number.isFinite) && (item.load || Array.isArray(item.initial)) &&
+      state.exercises.some(ex => ex.id === item.exerciseId));
+}
+
 function loadTraining() {
   try {
     const stored = JSON.parse(localStorage.getItem('kintore:training'));
     const saved = stored?.training;
     if (!saved || saved.date !== localDate(new Date()) ||
+        (saved.daily && !validDaily(saved.daily)) ||
         !Array.isArray(saved.entries) || !saved.entries.length ||
         !Number.isInteger(saved.index) || saved.index < 0 || saved.index >= saved.entries.length ||
         !saved.entries.every(entry => state.exercises.some(ex => ex.id === entry.id) &&
@@ -1624,26 +2051,64 @@ function activeMenuExercises(date) {
     .filter(id => state.exercises.some(ex => ex.id === id && !ex.archived));
 }
 
-function startWorkout(light = lightToday(), initialSets, startId) {
-  const date = localDate(new Date());
-  const ids = activeMenuExercises(date);
-  if (!ids.length) {
+function startWorkout(daily = dailyMenu(localDate(new Date())), date = localDate(new Date()), startId) {
+  if (date !== localDate(new Date())) {
+    render();
+    toast('日付が変わったため、今日のメニューを更新しました。');
+    return;
+  }
+  if (!daily.exercises.length) {
     changeMenu(() => startWorkout());
     return;
   }
+  const added = daily.exercises.filter(ex => ex.isNew &&
+    !state.exercises.some(known => known.id === ex.exerciseId)).map(ex => ex.newExercise);
+  if (added.length) {
+    state.exercises.push(...added);
+    if (!save()) {
+      state.exercises.splice(-added.length);
+      return;
+    }
+  }
+  for (const item of daily.exercises) {
+    if (item.isNew) Object.assign(item, { isNew: false, newExercise: null });
+  }
+  const ids = daily.exercises.map(item => item.exerciseId);
   const session = state.sessions.find(item => item.date === date);
   if (currentMode === 'exercises') {
-    const options = challengeOptions(ids, date);
+    const options = challengeOptions(ids, date, daily);
     focusPick = options.find(item => item.index === 1) ?? options[0];
   }
   endRest(false);
-  training = { date, light, index: 0, entries: [],
-    focus: !light && !session && focusPick && ids.includes(focusPick.id) ? focusPick : null,
+  training = { date, daily, light: daily.light, index: 0, entries: [],
+    focus: !daily.light && !session && focusPick && ids.includes(focusPick.id) ? focusPick : null,
     note: session?.note ?? '', toCoach: session?.toCoach === true };
-  training.entries = ids.map(id => trainingEntry(id, initialSets ?? plannedSets(id, date)));
+  training.entries = daily.exercises.map(prescribedEntry);
   const first = training.entries.findIndex(entry => startId ? entry.id === startId : entry.cursor < entry.goal);
   if (first >= 0) training.index = first;
   go('train');
+}
+
+function prescribedEntry(item) {
+  const id = item.exerciseId;
+  const sets = item.initial?.map(set => ({ ...set })) ?? item.targets.map(target => ({
+    exerciseId: id, ...item.load, reps: item.type === 'time' ? null : target,
+    sec: item.type === 'time' ? target : null
+  }));
+  return { id, sets, cursor: trainingSession()?.sets.filter(set => set.exerciseId === id).length ?? 0, goal: sets.length };
+}
+
+function prescription(id) {
+  return training.daily?.exercises.find(item => item.exerciseId === id);
+}
+
+function trainingResult(set) {
+  const recorded = recordedTarget(state, training.date, set);
+  if (recorded) return firstSetResult(state, set.exerciseId, training.date, set, recorded);
+  // 個別調整・途中追加・旧版からの再開には、従来の負荷別ラインを使う。
+  return training.daily?.variant !== 'custom' && prescription(set.exerciseId)
+    ? plannedFirstSetResult(training.daily, set)
+    : firstSetResult(state, set.exerciseId, training.date, set);
 }
 
 async function requestWakeLock() {
@@ -1731,15 +2196,20 @@ function renderTrainPaper() {
   const done = session?.sets.filter(set => set.exerciseId === ex.id) ?? [];
   entry.cursor = done.length;
   const previousSets = previousSetsFor(ex, training.date);
-  const target = line(state, ex.id, training.date);
+  const item = prescription(ex.id);
+  const targets = entry.adjusted ?? item?.targets;
+  const target = item?.load ? { kind: 'line', value: item.targets[0] } : line(state, ex.id, training.date);
   const upcoming = done.length && done.length < entry.goal && previousSets[done.length]
     ? compareSets(ex, [...done, entry.sets[done.length]], previousSets) : null;
-  const result = done.length ? firstSetResult(state, ex.id, training.date, done[0]) : null;
+  const result = done.length ? trainingResult(done[0]) : null;
   const head = element('div', '', 'exhead');
   const title = element('h1', ex.name, 'exname');
   const tag = element('span', '', 'tag2');
   tag.append(partBadge(ex.part), document.createTextNode(ex.part));
+  const daily = training.daily ?? { variant: 'custom', exercises: [] };
+  const source = item ?? resolvePlanExercise(state, { exerciseId: ex.id });
   head.append(title, tag);
+  if (source) head.append(swapButton(daily, source, entry));
   view.replaceChildren(trainingTop(), head);
   // 長い種目名は1行に収まるまで字を小さくする
   for (let size = 32; size >= 22 && title.scrollWidth > title.clientWidth; size -= 2) {
@@ -1747,6 +2217,7 @@ function renderTrainPaper() {
   }
   // 同じ場所の札：セット前は今日のライン、セット後は結果（朱で塗るのは突破だけ）
   const unit = ex.type === 'time' ? '秒' : '';
+  const lineLabel = item?.load ? '目安' : 'ライン';
   let card = { title: lineText(target, ex), kind: 'goal' };
   if (rest?.verdict && Date.now() < rest.verdictUntil) {
     card = { num: rest.verdict.value, unit: rest.verdict.unit, title: rest.verdict.title, small: rest.verdict.small,
@@ -1759,10 +2230,12 @@ function renderTrainPaper() {
     const clear = totalBreak || bestLater >= 0 || result.kind === 'clear';
     const detail = totalBreak ? '前回より ' + signed(delta) + suffix :
       bestLater >= 0 ? (bestLater + 1) + 'セット目 ' + signed(changes[bestLater]) + suffix :
-      result.kind === 'clear' ? '1セット目でライン突破' :
+      result.kind === 'clear' ? '1セット目で' + lineLabel + '突破' :
       delta === 0 ? '前回と同じ合計' : done.length + 'セット完了';
     card = { num: total, kind: clear ? 'clear recap' : 'recap',
       title: totalBreak ? '合計突破' : '合計' + suffix + '数', small: detail };
+  } else if (item?.load && targets[done.length] != null) {
+    card = { kind: 'goal', num: targets[done.length], title: (done.length + 1) + 'セット目' };
   } else if (upcoming && upcoming.changes.at(-1) !== null) {
     const last = value(ex, previousSets[done.length]);
     const suffix = unit || '回';
@@ -1781,8 +2254,8 @@ function renderTrainPaper() {
   } else if (target.value !== undefined) {
     card = result.kind === 'clear'
       ? { num: value(ex, done[0]), title: '突破', kind: 'clear',
-        small: 'ライン ' + target.value + unit }
-      : { num: value(ex, done[0]), title: 'あと' + result.diff, small: 'ライン ' + target.value + unit };
+        small: lineLabel + ' ' + target.value + unit }
+      : { num: value(ex, done[0]), title: 'あと' + result.diff, small: lineLabel + ' ' + target.value + unit };
   }
   if (target.kind === 'base' && !rest?.verdict && (done.length < 2 || done.length < entry.goal)) {
     card = done.length
@@ -1797,7 +2270,7 @@ function renderTrainPaper() {
   }
   const planned = entry.sets[done.length];
   const prior = previousSets[done.length];
-  if (ex.type === 'weight' && !rest?.verdict && planned && prior && planned.kg !== prior.kg && done.length < entry.goal) {
+  if (!item?.load && ex.type === 'weight' && !rest?.verdict && planned && prior && planned.kg !== prior.kg && done.length < entry.goal) {
     card = { num: planned.kg, unit: 'kg', title: (done.length + 1) + 'セット目', kind: 'goal' };
   }
   const slot = element('div', '', 'slot' + (card.kind ? ' ' + card.kind : '') +
@@ -1853,7 +2326,8 @@ function renderTrainPaper() {
     if (!info.changed) slot.classList.add('aimed');
   }
   view.append(slot, track);
-  if (!rest && !training.light && !done.length && !previousSets.length && (!focus || personal)) {
+  if (!rest && (item?.cue || ex.cue)) view.append(element('p', item?.cue || ex.cue, 'cue'));
+  if (!item?.load && !rest && !training.light && !done.length && !previousSets.length && (!focus || personal)) {
     const amount = value(ex, entry.sets[0]);
     const choose = action(personal ? '目標を解除' : '目標 ' + amount + (unit || '回'), () => {
       training.focus = personal ? null : { id: ex.id, index: 0, goal: amount, personal: true };
@@ -1866,7 +2340,7 @@ function renderTrainPaper() {
   const table = element('div', '', 'sets');
   const header = element('div', '', 'hd');
   for (const text of ['セット', ex.type === 'time' ? '前回(秒)' : '前回',
-    ex.type === 'time' ? '今日(秒)' : '今日', '']) {
+    '目安', ex.type === 'time' ? '今回(秒)' : '今回', '']) {
     header.append(element('span', text));
   }
   table.append(header);
@@ -1885,15 +2359,25 @@ function renderTrainPaper() {
       number.classList.add('over');
       row.classList.add('broken');
     }
+    const label = element('span', '', 'set-index');
+    label.append(element('span', String(index + 1), 'no'));
     if (focus?.id === ex.id && focus.index === index &&
-        (focus.personal || ex.type !== 'weight' || (saved ?? entry.sets[index])?.kg === focus.kg)) row.classList.add('picked');
-    row.append(element('span', String(index + 1), 'no'),
-      setValue(ex, previousSets[index], 'pv'), number,
+        (focus.personal || sameLoad(ex, saved ?? entry.sets[index], focus))) {
+      row.classList.add('picked');
+      const goal = focus.goal !== targets?.[index] ? focus.goal : '';
+      label.append(element('span', '★' + goal, 'challenge-goal'));
+    }
+    row.append(label,
+      setValue(ex, previousSets[index], 'pv'),
+      element('span', String(targets?.[index] ?? '—'), 'target'), number,
       broken ? element('span', index ? signed(changes[index]) + (unit || '回') : '突破', 'set-win') :
         element('span', '', saved ? 'ok' : ''));
     table.append(row);
   }
   view.append(table);
+  if (entry.adjusted && done.length < entry.goal) {
+    view.append(element('p', '1セット目の実績に合わせて目安を調整しました。', 'adjustment'));
+  }
   if (focus && focus.id !== ex.id) {
     const info = challengeResult(focus, session?.sets ?? []);
     if (info.actual === undefined || info.won) view.append(element('p',
@@ -2011,13 +2495,20 @@ function renderTrain() {
     nav.append(action('次 ▶', () => moveExercise(1)));
   }
   dock.append(nav);
+  if (rest && !rest.large) {
+    const row = view.querySelector('.sets .cur');
+    if (row) view.scrollTop += Math.max(0, Math.ceil(row.getBoundingClientRect().bottom - dock.getBoundingClientRect().top));
+  }
 }
 
 // トレーニング中の負荷変更は、その種目の残りの未実施セットにも引き継ぐ。
 function carryToRemaining(ex, set, parent) {
   if (parent !== dock) return;
   const entry = currentEntry();
-  if (entry.sets[entry.cursor] === set) carryLoad(ex, entry.sets, entry.cursor);
+  if (entry.sets[entry.cursor] !== set) return;
+  carryLoad(ex, entry.sets, entry.cursor);
+  const done = trainingSession()?.sets.filter(s => s.exerciseId === ex.id) ?? [];
+  adjustEntryTargets(entry, ex, prescription(ex.id), done);
 }
 
 function setLoadControls(ex, set, parent, refresh) {
@@ -2079,7 +2570,8 @@ function measureSet(ex, set) {
   const previous = previousSetsFor(ex, training.date)[index];
   const planned = index === 0 ? line(state, ex.id, training.date).value : previous && previous.sec + 1;
   const focus = training.focus;
-  const goal = focus?.id === ex.id && focus.index === index ? focus.goal :
+  const goal = prescription(ex.id)?.load ? set.sec :
+    focus?.id === ex.id && focus.index === index ? focus.goal :
     previous?.sec === set.sec ? planned : set.sec;
   const target = Math.min(600, Math.max(1, goal || set.sec || 30));
   const caption = element('small', '目標 ' + target + '秒');
@@ -2246,6 +2738,12 @@ function editSet(session, set, index, context) {
   sheet.setAttribute('aria-label', title);
   sheet.querySelector('h2').textContent = title;
 
+  function refreshTargets() {
+    if (index !== 0 || training?.date !== session.date) return;
+    const entry = training.entries.find(e => e.id === ex.id);
+    if (entry) adjustEntryTargets(entry, ex, prescription(ex.id), session.sets.filter(s => s.exerciseId === ex.id));
+  }
+
   function draw() {
     stopCounter();
     content.replaceChildren();
@@ -2259,6 +2757,7 @@ function editSet(session, set, index, context) {
         Object.assign(set, previous);
         return;
       }
+      refreshTargets();
       render();
       if (context) context.back();
       else sheet.close();
@@ -2276,6 +2775,7 @@ function editSet(session, set, index, context) {
         session.sets.splice(position, 0, set);
         return;
       }
+      refreshTargets();
       render();
       const message = (index + 1) + 'セット目を消しました';
       const undo = () => {
@@ -2287,6 +2787,7 @@ function editSet(session, set, index, context) {
           if (restoreSession) state.sessions.splice(state.sessions.indexOf(session), 1);
           return;
         }
+        refreshTargets();
         render();
         if (context) context.back();
       };
@@ -2324,6 +2825,30 @@ function previousMaxKg(id, date) {
   return max;
 }
 
+// 初期処方と記録は更新せず、未実施分の入力値と表示だけを一緒に補正する。
+function adjustEntryTargets(entry, ex, item, done) {
+  // 手動メニューの initial は前回の実測値。計画の目安がある場合だけ補正する。
+  if (!item?.load || entry.goal < 2) return;
+  const first = done[0];
+  const load = item.load;
+  const adjusted = adjustRemainingTargets(ex, item.targets, first && value(ex, first),
+    first && sameLoad(ex, load, first));
+  const targets = [...item.targets];
+  for (let i = 1; i < Math.min(entry.goal, targets.length); i++) {
+    if (i < done.length) {
+      targets[i] = entry.adjusted?.[i] ?? targets[i];
+      continue;
+    }
+    const set = entry.sets[i];
+    if (sameLoad(ex, set, load)) targets[i] = adjusted[i];
+    if (targets[i] !== (entry.adjusted?.[i] ?? item.targets[i])) {
+      set[ex.type === 'time' ? 'sec' : 'reps'] = targets[i];
+    }
+  }
+  if (targets.some((v, i) => i >= done.length && v !== item.targets[i])) entry.adjusted = targets;
+  else delete entry.adjusted;
+}
+
 function completeSet() {
   const entry = currentEntry();
   if (entry.cursor >= entry.goal) return;
@@ -2332,39 +2857,62 @@ function completeSet() {
   let session = trainingSession();
   const created = !session;
   const first = !session?.sets.some(item => item.exerciseId === ex.id);
-  const result = first ? firstSetResult(state, ex.id, training.date, set) : null;
+  const result = first ? trainingResult(set) : null;
   const maximum = personalBest(state, set, training.date);
   const priorKg = ex.type === 'weight' && set.reps > 0 ? previousMaxKg(ex.id, training.date) : null;
   const heavier = priorKg !== null && set.kg > priorKg &&
     !session?.sets.some(other => other.exerciseId === ex.id && other.reps > 0 && other.kg >= set.kg);
   if (!session) {
     session = { id: uid('s'), date: training.date, light: training.light,
+      variant: training.daily?.variant ?? 'custom', planId: training.daily?.planId ?? null,
       note: training.note, toCoach: training.toCoach, sets: [] };
     state.sessions.push(session);
   }
+  const previousPlan = session.planned;
+  if (first) {
+    const item = prescription(ex.id);
+    const personal = training.focus?.personal && training.focus.id === ex.id;
+    const target = item?.load ? item.targets[0] : personal ? training.focus.goal : line(state, ex.id, training.date).value;
+    // 手動メニューでは前回の負荷がラインの基準。実際に選んだ負荷とは異なることがある。
+    const load = item?.load ?? (personal ? set : previousSetsFor(ex, training.date)[0]);
+    if (target != null && load) {
+      const { kg = null, bandId = null } = load;
+      const planned = { exerciseId: ex.id, target, kg, bandId };
+      if (!item?.load && !personal) planned.line = true;
+      session.planned = [...(previousPlan ?? []).filter(p => p.exerciseId !== ex.id), planned];
+    }
+  }
   session.sets.push(set);
   if (!save()) {
+    if (previousPlan) session.planned = previousPlan;
+    else delete session.planned;
     session.sets.pop();
     if (created) state.sessions.splice(state.sessions.indexOf(session), 1);
     return;
   }
   entry.cursor++;
+  if (first) adjustEntryTargets(entry, ex, prescription(ex.id), [set]);
   let verdict = null;
   if (first) {
     let title = '基準';
     let small = '';
     if (result.kind === 'clear' || result.kind === 'short') {
       title = result.kind === 'clear' ? '突破' : 'あと' + result.diff;
-      const date = new Date(training.date + 'T12:00:00');
-      date.setDate(date.getDate() + 1);
-      const next = line(state, ex.id, localDate(date));
-      if (result.kind === 'clear') {
-        small = next.value === undefined ? lineText(next, ex) :
-          '次のライン ' + next.value + (ex.type === 'time' ? '秒' : '');
-        if (maximum === null) navigator.vibrate?.(60);
-      } else if (next.value !== undefined) {
-        small = '次回のライン ' + next.value + (ex.type === 'time' ? '秒' : '');
+      const item = prescription(ex.id);
+      if (item?.load) {
+        small = '目安 ' + item.targets[0] + (ex.type === 'time' ? '秒' : '回');
+      } else {
+        const date = new Date(training.date + 'T12:00:00');
+        date.setDate(date.getDate() + 1);
+        const next = line(state, ex.id, localDate(date));
+        if (result.kind === 'clear') {
+          small = next.value === undefined ? lineText(next, ex) :
+            '次のライン ' + next.value + (ex.type === 'time' ? '秒' : '');
+        } else if (next.value !== undefined) {
+          small = '次回のライン ' + next.value + (ex.type === 'time' ? '秒' : '');
+        }
       }
+      if (result.kind === 'clear' && maximum === null) navigator.vibrate?.(60);
     } else if (result.kind === 'previous') {
       title = result.diff > 0 ? '前回より +' + result.diff :
         result.diff < 0 ? '前回より −' + Math.abs(result.diff) : '前回と同じ';
@@ -2375,8 +2923,9 @@ function completeSet() {
     }
     verdict = { value: value(ex, set), title, small, clear: result.kind === 'clear' };
   }
+  const clearLabel = prescription(ex.id)?.load ? '目安突破' : 'ライン突破';
   if (maximum !== null) {
-    const detail = verdict ? ' ・ ' + (result.kind === 'clear' ? 'ライン突破' : verdict.title) : '';
+    const detail = verdict ? ' ・ ' + (result.kind === 'clear' ? clearLabel : verdict.title) : '';
     verdict = { value: value(ex, set), title: '自己ベスト',
       small: 'これまで ' + maximum + (ex.type === 'time' ? '秒' : '回') + detail, pr: true };
     navigator.vibrate?.([80, 60, 160]);
@@ -2395,7 +2944,7 @@ function completeSet() {
     verdict = { value: value(ex, set), title: '目標達成', small: '最初の目標 ' + focus.goal + unit, clear: true };
     navigator.vibrate?.(60);
   }
-  const message = personal ? '目標達成　' + value(ex, set) + unit : first ? 'ライン突破　' + value(ex, set) + unit :
+  const message = personal ? '目標達成　' + value(ex, set) + unit : first ? clearLabel + '　' + value(ex, set) + unit :
     gain > 0 ? signed(gain) + unit : '合計 ' + signed(comparison.delta) + unit;
   const total = (final ? '合計 ' : 'ここまで ') + comparison.total + unit +
     (final && comparison.delta !== null ? '（' + signed(comparison.delta) + unit + '）' : '');
@@ -2568,10 +3117,12 @@ function trainingExercises() {
     showOrder();
     content.append(modes, sequence);
   }
+  const exclusions = exerciseExclusions(state, training.date);
+  const allowed = ex => availableExercise(ex, exclusions);
   exerciseProgress(sheet, content);
   content.append(action('＋ 種目を足す', () => {
     content.replaceChildren();
-    const available = state.exercises.filter(item => !item.archived &&
+    const available = state.exercises.filter(item => allowed(item) &&
       !training.entries.some(entry => entry.id === item.id));
     content.append(action('一覧から新しい種目を追加', () => {
       window.addEventListener('popstate', () => showLibrary(false, { onAdded(ids) {
@@ -2591,7 +3142,7 @@ function trainingExercises() {
     }
   }, 'addrow'));
   const ex = state.exercises.find(item => item.id === currentEntry().id);
-  if (ex.nextId && state.exercises.some(item => item.id === ex.nextId)) {
+  if (ex.nextId && state.exercises.some(item => item.id === ex.nextId && allowed(item))) {
     content.append(action('この種目を次の段階へ', () => {
       const index = training.entries.findIndex(entry => entry.id === ex.nextId);
       if (index >= 0) training.index = index;
@@ -2863,6 +3414,109 @@ function victoryPanel(wins, onSelect) {
   return banner;
 }
 
+function weeklyGauges(today, session = null) {
+  const counts = weeklyPartSets(state, today);
+  const plan = loadPlan();
+  const goals = phaseProgress(plan, today)?.status === 'active' ? plan.phase.weeklySets : {};
+  const section = element('section', '', 'gauges');
+  section.append(element('h3', '今週のセット数'));
+  const recorded = session ? new Set(session.sets.map(set => set.exerciseId)) : null;
+  for (const part of parts) {
+    const count = counts[part] ?? 0;
+    const goal = goals[part];
+    const ids = recorded && state.exercises.filter(ex => ex.part === part && recorded.has(ex.id)).map(ex => ex.id);
+    if (recorded ? !ids.length : !count && !goal) continue;
+    const added = recorded ? session.sets.filter(set => ids.includes(set.exerciseId)).length : 0;
+    const row = element('div', '', 'tally');
+    const blocks = element('div', '', 'blocks');
+    const max = Math.max(1, goal ?? 0, count);
+    const steps = Math.min(max, 24);
+    for (let i = 0; i < steps; i++) {
+      const at = (i + 1) * max / steps;
+      blocks.append(element('i', '', at <= count - added ? 'done' : at <= count ? 'added' : ''));
+    }
+    row.append(element('span', part), blocks, element('b', count + (goal == null ? '' : ' / ' + goal)));
+    section.append(row);
+  }
+  if (section.childElementCount > 1) view.append(section);
+}
+
+function saveReport(session, change) {
+  const previous = session.feedback;
+  session.feedback = { ...previous, ...change };
+  if (save()) {
+    if (change.discomfort || change.jointExercises) {
+      try { localStorage.removeItem('kintore:daily'); } catch {}
+    }
+    return true;
+  }
+  if (previous) session.feedback = previous;
+  else delete session.feedback;
+  return false;
+}
+
+function partOptions(selected, onChange) {
+  const group = element('div', '', 'part-options');
+  for (const part of parts) {
+    const on = selected.includes(part);
+    const button = action(part, () => onChange(on ? selected.filter(p => p !== part) : [...selected, part]));
+    button.setAttribute('aria-pressed', String(on));
+    group.append(button);
+  }
+  return group;
+}
+
+function feedbackForm(session) {
+  const form = element('section', '', 'feedback');
+  const status = element('p', '', 'report');
+  status.setAttribute('role', 'status');
+  function update(change) {
+    if (!saveReport(session, change)) return;
+    if ((change.discomfort?.length || change.jointExercises?.length) && variant === 'custom') {
+      variant = 'standard';
+      try { localStorage.removeItem('kintore:manual'); } catch {}
+    }
+    draw();
+    const avoided = change.discomfort;
+    const joints = change.jointExercises;
+    const names = joints?.map(id => state.exercises.find(ex => ex.id === id)?.name);
+    const message = joints?.length
+      ? names.join('・') + 'は次回候補から外し、同じ部位の別種目を優先します。'
+      : joints ? '関節の違和感による除外を解除しました。' : '';
+    status.textContent = '記録しました。' + message + (avoided?.length
+      ? avoided.join('・') + 'の種目をこの端末の次回メニューから外しました。'
+      : avoided ? '除外を解除しました。' : '') +
+      (configured() ? joints?.length ? '同期後、コーチが翌朝見直します。' : '同期後、コーチに共有されます。' : '');
+    status.scrollIntoView({ block: 'nearest' });
+  }
+  function draw() {
+    const efforts = element('div', '', 'efforts');
+    for (const [key, label] of [['easy', '余裕あり'], ['just', 'ちょうどいい'], ['hard', 'きつい']]) {
+      const button = action(label, () => update({ effort: key }));
+      button.setAttribute('aria-pressed', String(session.feedback?.effort === key));
+      efforts.append(button);
+    }
+    const { avoidParts, jointExercises } = exerciseExclusions(state, session.date);
+    const joints = element('div', '', 'joint-options');
+    for (const id of new Set(session.sets.map(set => set.exerciseId))) {
+      const ex = state.exercises.find(ex => ex.id === id);
+      if (!ex) continue;
+      const selected = jointExercises.includes(id);
+      const button = action(ex.name, () => update({
+        jointExercises: selected ? jointExercises.filter(other => other !== id) : [...jointExercises, id]
+      }));
+      button.setAttribute('aria-pressed', String(selected));
+      joints.append(button);
+    }
+    form.replaceChildren(element('h3', '筋肉の手応え（任意）'), efforts,
+      element('h3', '関節の違和感（種目だけ外す）'), joints,
+      element('h3', '部位の違和感（部位ごと外す）'),
+      partOptions(avoidParts, discomfort => update({ discomfort })), status);
+  }
+  draw();
+  return form;
+}
+
 function renderSummary() {
   const archive = currentMode === 'recap';
   const date = archive ? screen.date : training.date;
@@ -2891,6 +3545,7 @@ function renderSummary() {
   } else {
     view.append(element('p', dayLabel(date) + '曜 ・ 通算 ' + totalDays(state) + '日目', 'k'),
       element('h1', '今日の記録', 'exname'));
+    if (session?.sets.length) view.append(element('p', '記録しました。', 'saved'));
   }
   const ids = [...new Set(session?.sets.map(set => set.exerciseId) ?? [])];
   const bests = session ? session.sets.filter(set => prKind(asOf, set, session.id) === 'pr')
@@ -2924,9 +3579,10 @@ function renderSummary() {
     const sets = session.sets.filter(set => set.exerciseId === id);
     parts[ex.part] = (parts[ex.part] ?? 0) + sets.length;
     const unit = ex.type === 'time' ? '秒' : '';
-    const target = line(state, id, date);
-    const result = firstSetResult(state, id, date, sets[0]);
-    const cleared = result.kind === 'clear' || (focus?.personal && focus.id === id && played.won);
+    const planned = recordedTarget(state, date, sets[0]);
+    const target = planned ? { kind: 'line', value: planned.target } : line(state, id, date);
+    const result = firstSetResult(state, id, date, sets[0], planned);
+    const cleared = result.kind === 'clear';
     const row = element('div', '', 'sumrow');
     row.dataset.exerciseId = id;
     const name = element('p', '', 'n');
@@ -2944,12 +3600,24 @@ function renderSummary() {
     if (cleared) name.append(element('span', '突破', 'stamp'));
     else if (laterBreak) name.append(element('span', 'セット突破', 'set-break'));
     row.append(name, comparisonTable(ex, sets, before));
+    if (before.length) {
+      const delta = comparison.changes[0];
+      const label = delta === null ? '前回とは負荷が違います。' : '同負荷の1セット目　' +
+        (delta === 0 ? '前回と同じです。' : signed(delta) + (unit || '回'));
+      row.append(element('p', label, 'first-comparison'));
+      if (delta === null) {
+        const previous = recent(state, id, date, Infinity).find(session =>
+          compareSets(ex, [sets[0]], [firstSet(state, ex, session)]).changes[0] !== null);
+        if (previous) row.append(element('p', '同負荷の1セット目　' + shortDate(previous.date) + '　' +
+          value(ex, firstSet(state, ex, previous)) + ' → ' + value(ex, sets[0]) + (unit || '回'), 'first-comparison'));
+      }
+    }
     if (ex.type === 'weight') {
       const volume = element('p', '総重量 ', 'lifted');
       volume.append(element('b', liftedWeight(sets).toLocaleString('ja-JP') + ' kg'));
       row.append(volume);
     }
-    if (!archive && target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
+    if (!archive && (!planned || planned.line) && target.value !== undefined && ['clear', 'short'].includes(result.kind)) {
       const after = line(state, id, localDate(next));
       const coming = element('p', '次回 ', 'next-target');
       coming.append(element('b', after.value === undefined ? lineText(after, ex) : after.value + (unit || '回')));
@@ -2990,6 +3658,10 @@ function renderSummary() {
     actions.append(action('編集', () => recordDay(date), 'pill'), action('戻る', back, 'go'));
     dock.append(actions);
     return;
+  }
+  if (ids.length) {
+    weeklyGauges(date, session);
+    view.append(feedbackForm(session));
   }
   const week = element('div', '', 'bm-card');
   weekHeading(week, date);
@@ -3088,12 +3760,44 @@ function weeklyReport(today) {
   return card;
 }
 
+function appendProgress(parent, ex, today) {
+  const comparison = exerciseProgressComparison(state, ex.id, today);
+  if (comparison) {
+    const { fromDate, toDate, fromValue, toValue, loadLabel, kind } = comparison;
+    const label = kind === 'month' ? '約1か月の比較' : kind === 'since' ? '同負荷の初回から' : '初回';
+    const range = fromDate ? shortDate(fromDate) + ' → ' + shortDate(toDate) : shortDate(toDate);
+    parent.append(element('p', label + ' ・ ' + loadLabel + ' ・ ' + range, 'period-comparison'),
+      element('strong', (fromDate ? fromValue + ' → ' : '') + toValue + unit(ex), 'period-values'));
+  }
+  const transfer = latestLoadTransfer(state, ex.id, today);
+  if (transfer) parent.append(element('p', transferText(ex, transfer), 'transfer'));
+}
+
+function renderPhase(today) {
+  const plan = loadPlan();
+  const phase = phaseProgress(plan, today);
+  if (!phase) {
+    view.append(element('p', '計画未着 ・ 暫定メニュー', 'k'));
+    return;
+  }
+  const section = element('section', '', 'phase-plan');
+  const { currentWeek, totalWeeks, status, periodLabel } = phase;
+  const rail = element('div', '', 'rail');
+  for (let i = 1; i <= Math.min(totalWeeks, 52); i++) {
+    rail.append(element('i', '', i === currentWeek && status === 'active' ? 'now' : i <= currentWeek ? 'past' : ''));
+  }
+  section.append(element('small', periodLabel + '　' + (planStatus(status) ?? currentWeek + ' / ' + totalWeeks + ' 週')),
+    element('h2', plan.phase.goal), rail, element('p', plan.phase.stages?.join('　') ?? ''));
+  view.append(section);
+}
+
 function renderRecords() {
   const today = localDate(new Date());
   const heading = element('div', '', 'rhead');
-  heading.append(element('h1', '記録', 'h1'));
+  heading.append(element('h1', '進捗', 'h1'));
   if (recordsView === 'day') heading.append(action('＋ 過去の日', pastDay, 'pill add'));
   view.append(heading);
+  renderPhase(today);
 
   const segments = element('div', '', 'seg');
   const pill = element('i', '', 'knob');
@@ -3124,7 +3828,12 @@ function renderRecords() {
   const seen = new Set(state.sessions.flatMap(session => session.sets.map(set => set.exerciseId)));
   const exercises = state.exercises.filter(ex => seen.has(ex.id));
   if (recordsView === 'day' && dates.length) return renderHistory(dates, exercises);
-  if (recordsView === 'exercise') return renderTrend(exercises);
+  if (recordsView === 'exercise') {
+    renderTrend(exercises);
+    weeklyGauges(today);
+    return;
+  }
+  weeklyGauges(today);
   if (!exercises.length && !state.body.length) {
     const empty = element('div', '', 'empty');
     empty.append(emptyIllustration(), element('b', 'まだ記録がありません'));
@@ -3176,6 +3885,7 @@ function renderRecords() {
       previous.append(document.createTextNode(' ・ 負荷アップ'));
     }
     card.append(header, stats, recordSpark(entries, upPoints), previous);
+    appendProgress(card, ex, today);
     view.append(card);
   }
 
@@ -3207,7 +3917,7 @@ function renderDetail() {
   const today = localDate(new Date());
   const body = screen.id === 'body';
   const ex = state.exercises.find(ex => ex.id === screen.id);
-  view.append(action(screen.from === 'today' ? '‹ ホーム' : screen.from === 'coach' ? '‹ コーチ' : '‹ 記録', back, 'back'),
+  view.append(action(screen.from === 'today' ? '‹ 今日' : screen.from === 'coach' ? '‹ コーチ' : '‹ 進捗', back, 'back'),
     element('h1', body ? '体重' : ex.name, 'exname'));
   const entries = body
     ? [...state.body].sort((a, b) => a.date.localeCompare(b.date))
@@ -3754,11 +4464,15 @@ function action(text, onClick, className = '') {
 }
 
 function renderExercises() {
+  view.append(action(screen.from === 'today' ? '‹ 今日' : '‹ 設定', back, 'back'));
   const head = element('div', '', 'rhead');
   head.append(element('h1', '種目', 'h1'), action('一覧から追加', () => showLibrary(false), 'pill'));
   view.append(head);
   const today = localDate(new Date());
   const active = training?.date === today;
+  const exclusions = exerciseExclusions(state, today);
+  const { avoidParts } = exclusions;
+  if (avoidParts.length) view.append(element('p', avoidParts.join('・') + 'を除外しています。', 'why'));
   const added = new Set(active ? training.entries.map(item => item.id) : []);
   const chosen = new Set();
   const toggles = new Map();
@@ -3807,7 +4521,7 @@ function renderExercises() {
     edit.append(element('b', template.name), element('small',
       ids.map(id => state.exercises.find(ex => ex.id === id).name).join(' ・ ')));
     card.append(edit);
-    if (!active && ids.length) {
+    if (!active && ids.some(id => availableExercise(state.exercises.find(ex => ex.id === id), exclusions))) {
       const play = action('▶', () => {
         if (saveMenu({ kind: 'template', templateId: template.id })) startWorkout();
       }, 'pill');
@@ -3860,7 +4574,7 @@ function renderExercises() {
         update();
       }, 'pill pick-move');
       toggle.setAttribute('aria-label', ex.name + (added.has(ex.id) ? 'は追加済み' : 'を選択'));
-      toggle.disabled = added.has(ex.id);
+      toggle.disabled = added.has(ex.id) || !availableExercise(ex, exclusions);
       toggles.set(ex.id, toggle);
       row.append(button, toggle);
       group.append(row);
@@ -3916,7 +4630,7 @@ function textField(parent, title, value, onInput) {
 
 function choices(parent, title, options, selected, onSelect) {
   const group = element('fieldset', '', 'stack');
-  const buttons = element('div', '', 'chips');
+  const buttons = element('div', '', options === preferences ? 'chips preference-options' : 'chips');
   group.append(element('legend', title), buttons);
   for (const [value, text] of options) {
     const button = action(text, () => onSelect(value),
@@ -4033,6 +4747,39 @@ function installGuide() {
 function renderSettings() {
   dock.replaceChildren();
   view.replaceChildren(element('h1', '設定'));
+
+  view.append(action('種目・テンプレート管理', () => go('exercises'), 'manage'));
+  const section = settingsSection('コーチ設定');
+  const coach = state.settings.coach ?? {};
+  function update(change) {
+    const previous = state.settings.coach;
+    state.settings.coach = { ...coach, ...change };
+    if (!save()) state.settings.coach = previous;
+    render();
+  }
+  section.append(stepper('週の日数', coach.daysPerWeek ?? 3, 1, 7, 1, daysPerWeek => update({ daysPerWeek }), '日'),
+    stepper('1回の分数', coach.minutes ?? 30, 1, 1440, 5, minutes => update({ minutes }), '分'),
+    element('h3', '優先部位'), partOptions(coach.priorityParts ?? [], priorityParts => update({ priorityParts })));
+  const today = localDate(new Date());
+  const { avoidParts, jointExercises } = exerciseExclusions(state, today);
+  section.append(element('p', '除外中の部位　' + (avoidParts.join('・') || 'なし')));
+  if (avoidParts.length) section.append(action('除外を解除', () => {
+    if (saveReport(lastReport(today), { discomfort: [] })) render();
+  }));
+
+  const avoided = state.exercises.filter(ex => !ex.archived && ex.preference === 'avoid');
+  if (jointExercises.length || avoided.length) section.append(element('h3', '除外中の種目'));
+  for (const id of jointExercises) {
+    const ex = state.exercises.find(ex => ex.id === id);
+    section.append(action(ex.name + '（関節の違和感）を解除', () => {
+      if (saveReport(lastReport(today), { jointExercises: jointExercises.filter(other => other !== id) })) render();
+    }));
+  }
+  for (const ex of avoided) {
+    section.append(action(ex.name + '（相性）を解除', () => {
+      if (savePreference(ex, undefined)) render();
+    }));
+  }
 
   const general = settingsSection('一般');
   const sound = action('BREAK! 効果音', () => {
@@ -4194,6 +4941,8 @@ function renderGithubSettings() {
     };
     if (configured()) github.dirty = true;
     saveGithub();
+    feedbackCheckedAt = null;
+    fetchFeedback();
     render();
     if (configured()) pushData();
   });
@@ -4240,7 +4989,7 @@ function editExercise(existing, navigate = true) {
       draft.name = draft.name.trim();
       if (!draft.name) return;
       if (!existing && screen.addToMenu) {
-        const exerciseIds = [...menuExercises(state, menu, localDate(new Date())), draft.id];
+        const exerciseIds = [...(screen.selected ?? menuExercises(state, menu, localDate(new Date()))), draft.id];
         if (!saveMenu({ kind: 'custom', exerciseIds })) return;
       }
       if (existing) Object.assign(existing, draft);
@@ -4252,6 +5001,11 @@ function editExercise(existing, navigate = true) {
     textField(form, '名前', draft.name, value => {
       draft.name = value;
       saveButton.disabled = !value.trim();
+    });
+    choices(form, '相性', preferences, draft.preference, preference => {
+      if (existing && !savePreference(existing, preference)) return;
+      setPreference(draft, preference);
+      draw();
     });
     choices(form, 'タイプ', exerciseTypes, draft.type, type => {
       draft.type = type;
@@ -4490,7 +5244,7 @@ fetchFeedback();
 
 // 単体テスト（app.test.js）が保存・同期・復元の中身を確かめるための口。画面からは使わない。
 export const internals = {
-  save, pushData, loadData, loadTraining, applyImport,
+  savePreference, saveReport, adjustEntryTargets, dailyMenu, applyTodaySwaps, save, pushData, loadData, loadTraining, applyImport, fetchFeedback, loadPlan,
   get state() { return state; },
   get github() { return github; },
   get training() { return training; },
@@ -4844,6 +5598,7 @@ function renderTrend(exercises) {
   const scroll = element('div', '', 'matrix trend-list');
   const table = element('table');
   scroll.append(table);
+  appendProgress(chart, ex, localDate(new Date()));
   view.append(tools, chart, scroll, action(ex.name + 'の詳細 ›',
     () => go('detail', { id: ex.id, from: 'records' }), 'pill trend-detail'));
 

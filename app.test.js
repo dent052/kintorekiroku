@@ -367,6 +367,7 @@ test('loadTraining restores today\'s training', async () => {
 for (const [name, stored] of [
   ['from another day', training({ date: '2000-01-01' })],
   ['with no entries', training({ entries: [] })],
+  ['with a broken daily prescription', training({ daily: { exercises: [{ exerciseId: 'e1' }] } })],
   ['with an index out of range', training({ index: 1 })],
   ['with a fractional index', training({ index: 0.5 })],
   ['for a deleted exercise', training({ entries: [{ ...training().entries[0], id: 'gone' }] })],
@@ -396,4 +397,138 @@ test('loadTraining resumes a rest that has not ended and drops one that has', as
   const second = await withTraining({ training: training(), rest: ended });
   assert.ok(second.app.training);
   assert.equal(JSON.parse(second.localStorage.getItem('kintore:training')).rest, null);
+});
+
+
+const plan = {
+  version: 1, id: 'p1', generatedAt: '2026-12-01T07:00:00+09:00',
+  phase: { start: '2026-12-01', end: '2027-01-11', goal: '胸を鍛える', weeklySets: { 胸: 8 } },
+  priority: ['胸'], exercises: [{ exerciseId: 'e1', sets: 3, target: 12 }]
+};
+const githubFile = text => respond(200, { content: Buffer.from(text).toString('base64') });
+
+test('fetchFeedback requests both files independently and caches a valid plan without posts', async () => {
+  const { app, calls, localStorage } = await boot({
+    storage: { 'kintore:github': github() },
+    fetch: url => url.endsWith('/plan.json') ? githubFile(JSON.stringify(plan)) : notFound()
+  });
+  await settle();
+  assert.deepEqual(calls.map(call => call.url.split('/').at(-1)).sort(), ['plan.json', 'posts.json']);
+  assert.ok(calls.every(call => call.cache === 'no-store'));
+  assert.deepEqual(JSON.parse(localStorage.getItem('kintore:plan')), plan);
+  assert.deepEqual(app.loadPlan(), plan);
+  await app.fetchFeedback();
+  assert.equal(calls.length, 2);
+});
+
+test('loadPlan rejects invalid caches and handles unavailable storage', async () => {
+  const { app, localStorage } = await boot();
+  assert.equal(app.loadPlan(), null);
+  for (const value of ['{', '[]', JSON.stringify({ ...plan, exercises: [] })]) {
+    localStorage.setItem('kintore:plan', value);
+    assert.equal(app.loadPlan(), null);
+  }
+  localStorage.failGet = true;
+  assert.equal(app.loadPlan(), null);
+});
+
+test('broken, missing and unreachable plans never replace a valid cache or block posts', async () => {
+  const posts = [{ id: 'reply', kind: 'reply', at: '2026-12-01', text: '返信です。' }];
+  for (const response of [githubFile('{'), githubFile(JSON.stringify({ ...plan, phase: null })),
+    respond(200, { content: '!' }), notFound(), null]) {
+    const { app, localStorage } = await boot({
+      storage: { 'kintore:github': github(), 'kintore:plan': JSON.stringify(plan) },
+      fetch(url) {
+        if (url.endsWith('/posts.json')) return githubFile(JSON.stringify(posts));
+        if (!response) throw new Error('offline');
+        return response;
+      }
+    });
+    await settle();
+    assert.deepEqual(app.loadPlan(), plan);
+    assert.equal(JSON.parse(localStorage.getItem('kintore:posts'))[0].text, posts[0].text);
+  }
+});
+
+test('preference saves immediately, clears without a default key, and rolls back on failed writes', async () => {
+  const { app, localStorage } = await boot({ storage: { 'kintore:data': JSON.stringify(data()) } });
+  const ex = app.state.exercises[0];
+  assert.ok(app.savePreference(ex, 'avoid'));
+  assert.deepEqual(app.dailyMenu(localDate(new Date())).exercises, []);
+  assert.equal(JSON.parse(localStorage.getItem('kintore:data')).exercises[0].preference, 'avoid');
+  localStorage.failSet = true;
+  assert.equal(app.savePreference(ex, 'prefer'), false);
+  assert.equal(ex.preference, 'avoid');
+  localStorage.failSet = false;
+  assert.ok(app.savePreference(ex, undefined));
+  assert.ok(!('preference' in JSON.parse(localStorage.getItem('kintore:data')).exercises[0]));
+});
+
+test('target adjustment updates only pending inputs and leaves the original plan and recorded values alone', async () => {
+  const { app } = await boot();
+  const item = { targets: [12, 11, 10], load: { kg: 5 } };
+  const first = { reps: 8, kg: 5 };
+  const entry = { goal: 3, sets: [first, { reps: 11, kg: 5 }, { reps: 10, kg: 5 }] };
+  const ex = { type: 'weight' };
+  app.adjustEntryTargets(entry, ex, item, [first]);
+  assert.deepEqual(entry.adjusted, [12, 9, 8]);
+  assert.deepEqual(entry.sets.map(s => s.reps), [8, 9, 8]);
+  assert.deepEqual(item.targets, [12, 11, 10]);
+  app.adjustEntryTargets(entry, ex, item, [{ ...first, kg: 6 }]);
+  assert.equal(entry.adjusted, undefined);
+  assert.deepEqual(entry.sets.map(s => s.reps), [8, 11, 10]);
+});
+
+test('joint feedback is atomic and clearing it keeps effort and part feedback', async () => {
+  const date = localDate(new Date());
+  const d = data({ sessions: [{ date, id: 's', sets: [], feedback: { effort: 'just', discomfort: ['脚'] } }] });
+  const { app, localStorage } = await boot({ storage: { 'kintore:data': JSON.stringify(d) } });
+  const session = app.state.sessions[0];
+  assert.ok(app.saveReport(session, { jointExercises: ['e1'] }));
+  assert.deepEqual(app.dailyMenu(date).exercises, []);
+  localStorage.failSet = true;
+  assert.equal(app.saveReport(session, { jointExercises: [] }), false);
+  assert.deepEqual(session.feedback.jointExercises, ['e1']);
+  localStorage.failSet = false;
+  assert.ok(app.saveReport(session, { jointExercises: [] }));
+  assert.deepEqual(JSON.parse(localStorage.getItem('kintore:data')).sessions[0].feedback,
+    { effort: 'just', discomfort: ['脚'], jointExercises: [] });
+  assert.equal(app.dailyMenu(date).exercises.length, 1);
+});
+
+test('H1: finished short menu survives startup only for the matching day and session', async () => {
+  const date = localDate(new Date());
+  const d = data({ sessions: [{ id: 's', date, sets: [{ exerciseId: 'e1', reps: 8 }] }] });
+  const daily = { variant: 'short', planId: null, light: false, avoidParts: [], jointExercises: [],
+    estimatedMinutes: 4, exercises: [{ exerciseId: 'e1', type: 'reps', name: '腕立て', part: '胸',
+      sets: 2, targets: [8, 7], load: { kg: null, bandId: null } }] };
+  const { app } = await boot({ storage: { 'kintore:data': JSON.stringify(d),
+    'kintore:daily': JSON.stringify({ date, sessionId: 's', daily }) } });
+  assert.deepEqual(app.dailyMenu(date), daily);
+  app.state.sessions[0].id = 'replacement';
+  assert.equal(app.dailyMenu(date).variant, 'standard');
+});
+
+test('H3: changing the last pending weight clears the adjustment even after a corrected set', async () => {
+  const { app } = await boot();
+  const item = { targets: [12, 11, 10], load: { kg: 5 } };
+  const done = [{ reps: 8, kg: 5 }, { reps: 9, kg: 5 }];
+  const entry = { goal: 3, adjusted: [12, 9, 8], sets: [...done, { reps: 8, kg: 6 }] };
+  app.adjustEntryTargets(entry, { type: 'weight' }, item, done);
+  assert.equal(entry.adjusted, undefined);
+  assert.deepEqual(entry.sets.map(s => s.reps), [8, 9, 10]);
+});
+
+test('H5: restoring a timed swap trims the short prescription and recalculates minutes', async () => {
+  const date = localDate(new Date());
+  const d = data();
+  d.exercises.push({ ...d.exercises[0], id: 'hold', type: 'time', name: '静止' });
+  d.sessions.push({ id: 's', date: '2020-01-01', sets: [{ exerciseId: 'hold', sec: 275 }] });
+  const { app } = await boot({ storage: { 'kintore:data': JSON.stringify(d),
+    'kintore:swaps': JSON.stringify({ key: JSON.stringify([date, null, 'short']), moves: [{ from: 'e1', to: 'hold' }] }) } });
+  const daily = app.applyTodaySwaps({ variant: 'short', planId: null, estimatedMinutes: 4,
+    exercises: [{ exerciseId: 'e1', part: '胸', sets: 2, targets: [10, 10] }] }, date);
+  assert.equal(daily.exercises[0].exerciseId, 'hold');
+  assert.deepEqual(daily.exercises[0].targets, [280]);
+  assert.equal(daily.estimatedMinutes, 5);
 });

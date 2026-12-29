@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  parsePlan, resolvePlanExercise, buildDailyPlan, weeklyPartSets, phaseProgress, COACH_PRINCIPLES,
+  exerciseProgressComparison, latestLoadTransfer, unrepliedCoachItems, plannedFirstSetResult, swapCandidates, adjustRemainingTargets,
   compareSets, localDate, value, load, recent, top, firstSet, history, line, lineResult, lineText, prefill, rows,
   prKind, isStageUp, sessionEvents, totals,
   weekStart, weekStats, calendar, totalDays, feed, mergeFeed, bodyAvg7, consultText,
@@ -1488,4 +1490,453 @@ test('set comparisons keep position, load, count and units separate', () => {
   assert.equal(compareSets(ex({ type: 'band' }), [{ bandId: 'a', reps: 15 }],
     [{ bandId: 'b', reps: 10 }]).delta, null);
   assert.equal(compareSets(ex({ type: 'time' }), [{ sec: 45 }], [{ sec: 40 }]).delta, 5);
+});
+
+const coachPlan = (overrides = {}) => ({
+  version: 1, id: 'p1', generatedAt: '2026-10-18T07:22:00+09:00',
+  basedOnUpdatedAt: '2026-10-17T11:00:00Z', reviewOn: '2026-10-25',
+  phase: {
+    start: '2026-10-05', end: '2026-11-15', goal: '背中と肩を鍛えます。',
+    weeklySets: { 背中: 8, 肩: 6, 胸: 3, 脚: 3 }, stages: ['導入', '継続']
+  },
+  priority: ['背中', '肩'],
+  exercises: [
+    { exerciseId: 'row', sets: 3, bandId: 'k', target: 13, cue: '肘を腰に向けます。' },
+    { exerciseId: 'raise', sets: 3, kg: 2, target: 14 },
+    { newExercise: { name: 'プルアパート', type: 'band', part: '背中' }, sets: 2, bandId: 'y', target: 12 },
+    { exerciseId: 'e1', sets: 3 }, { exerciseId: 'legs', sets: 3 }
+  ],
+  review: { decision: '継続します。', reason: '今週は背中が3セットです。', refs: ['s1'], principles: ['plotkin-2022'] },
+  ...overrides
+});
+
+const coachData = (overrides = {}) => data({
+  bands,
+  exercises: [
+    ex(), ex({ id: 'row', name: 'ロー', part: '背中', type: 'band' }),
+    ex({ id: 'raise', name: 'レイズ', part: '肩', type: 'weight', cue: '肘を曲げます。' }),
+    ex({ id: 'legs', name: 'スクワット', part: '脚' })
+  ],
+  sessions: [
+    ses('2026-10-19', [12, 11, 9].map(reps => set({ exerciseId: 'row', bandId: 'k', reps }))),
+    ses('2026-10-18', [set({ exerciseId: 'raise', kg: 2, reps: 11 })])
+  ],
+  ...overrides
+});
+
+test('parseImport preserves absent coach keys, valid coach fields and explicit no discomfort', () => {
+  const read = d => parseImport(JSON.stringify(d));
+  const old = data({ sessions: [ses(today, [])] });
+  assert.deepEqual(read(old), old);
+  const d = data({
+    exercises: [ex({ cue: '肘を曲げます。' })],
+    settings: { restSec: 60, coach: { daysPerWeek: 4, minutes: 25, priorityParts: ['肩'] } },
+    sessions: ['standard', 'short', 'alt', 'custom'].map((variant, i) =>
+      ses(today, [], { id: String(i), planId: 'p1', variant,
+        feedback: i ? { effort: ['easy', 'just', 'hard'][i - 1] } : { discomfort: [] } }))
+  });
+  assert.deepEqual(read(d), d);
+});
+
+test('parseImport keeps saved menu counts, weekly goals and reflections alongside coach data', () => {
+  const d = data({
+    templates: [{ id: 't1', name: '胸', exerciseIds: ['e1'], sets: 3, setCounts: { e1: 2 } }],
+    settings: { restSec: 90, targetDays: 4, coach: { daysPerWeek: 3, minutes: 25 } },
+    reflections: [{ id: 'r1', at: today, text: '振り返り' }],
+    sessions: [ses(today, [set({ reps: 10 })], { planId: 'p1', feedback: { effort: 'just' } })]
+  });
+  assert.deepEqual(parseImport(JSON.stringify(d)), d);
+});
+
+test('reflections stay on the timeline without becoming coach requests', () => {
+  const d = data({
+    messages: [{ id: 'm1', at: '2026-10-19', text: '相談' }],
+    reflections: [{ id: 'r1', at: today, text: '振り返り' }]
+  });
+  assert.deepEqual(coachTimeline(d, []).map(item => item.kind), ['reflection', 'message']);
+  assert.deepEqual(unrepliedCoachItems(d, []).map(item => item.id), ['m1']);
+});
+
+test('parseImport removes invalid optional fields without fabricating a negative answer', () => {
+  const d = parseImport(JSON.stringify(data({
+    exercises: [ex({ cue: 8 })],
+    settings: { restSec: 30, coach: { daysPerWeek: 8, minutes: -1, priorityParts: ['肩', 0, '肩'] } },
+    sessions: [
+      ses(today, [], { variant: 'light', planId: 3, feedback: { effort: 'ok', discomfort: [9] } }),
+      ses('2026-10-19', [], { feedback: { discomfort: ['胸', null, '胸'], unknown: true } })
+    ]
+  })));
+  assert.deepEqual(d.exercises, [ex()]);
+  assert.deepEqual(d.settings.coach, { priorityParts: ['肩'] });
+  assert.deepEqual(d.sessions[0], ses(today, []));
+  assert.deepEqual(d.sessions[1].feedback, { discomfort: ['胸'] });
+  assert.deepEqual(parseImport(JSON.stringify(data({ settings: { coach: [] } }))).settings, { restSec: 90 });
+});
+
+test('parsePlan validates the entire prescription and preserves nullable fields', () => {
+  const p = coachPlan();
+  Object.assign(p.exercises[2], { exerciseId: null, kg: null });
+  Object.assign(p.exercises[3], { newExercise: null, bandId: null, target: null });
+  assert.deepEqual(parsePlan(JSON.stringify(p)), p);
+  p.priority.push('肩');
+  p.exercises[2].newExercise.name += ' ';
+  const parsed = parsePlan(JSON.stringify(p));
+  assert.deepEqual(parsed.priority, ['背中', '肩']);
+  assert.equal(parsed.exercises[2].newExercise.name, 'プルアパート');
+  for (const text of ['{', '[]', 'null', '{}']) assert.equal(parsePlan(text), null);
+  for (const bad of [
+    { version: 2 }, { id: ' ' }, { generatedAt: 1 }, { basedOnUpdatedAt: [] }, { phase: null },
+    { priority: ['腰'] }, { reviewOn: '2026-02-29' }, { review: { ...p.review, refs: [4] } },
+    { review: { ...p.review, principles: 'x' } }, { exercises: [] },
+    ...[{ end: '2026-10-01' }, { start: '2026-10-32' }, { weeklySets: { 腰: 2 } },
+      { weeklySets: { 胸: -1 } }, { stages: 3 }].map(v => ({ phase: { ...p.phase, ...v } })),
+    ...[null, { sets: 1 }, { exerciseId: 'e1', sets: 0 }, { exerciseId: 'e1', sets: 1.5 },
+      { ...p.exercises[0], target: -1 }, { ...p.exercises[0], kg: '4' },
+      { ...p.exercises[0], cue: [] }, { ...p.exercises[0], bandId: 2 },
+      { sets: 3, newExercise: { name: 'x', type: 'other', part: '脚' } }
+    ].map(item => ({ exercises: [p.exercises[0], item] }))
+  ]) assert.equal(parsePlan(JSON.stringify(coachPlan(bad))), null, JSON.stringify(bad));
+});
+
+test('phaseProgress handles start, partial weeks, year boundaries and end without a fictitious week', () => {
+  const p = { phase: { start: '2026-11-23', end: '2027-01-03' } };
+  assert.deepEqual(phaseProgress(p, '2026-12-26'), {
+    currentWeek: 5, totalWeeks: 6, periodLabel: '11/23 〜 1/3', status: 'active'
+  });
+  assert.equal(phaseProgress(p, '2026-11-22').currentWeek, 0);
+  assert.equal(phaseProgress(p, p.phase.start).currentWeek, 1);
+  assert.equal(phaseProgress(p, p.phase.end).status, 'active');
+  assert.equal(phaseProgress(p, '2027-01-04').status, 'ended');
+  assert.equal(phaseProgress(p, '2027-01-04').currentWeek, 6);
+  assert.equal(phaseProgress({ phase: { ...p.phase, end: '2026-12-01' } }, today).totalWeeks, 2);
+  assert.equal(phaseProgress(null, today), null);
+});
+
+test('weeklyPartSets uses calendar boundaries, skips future records and optionally excludes light', () => {
+  const d = coachData();
+  d.sessions.push(ses(today, [set(), set(), set({ exerciseId: 'unknown' })], { light: true }),
+    ses('2026-10-21', [set()]));
+  assert.deepEqual(weeklyPartSets(d, today), { 背中: 3, 胸: 2 });
+  assert.deepEqual(weeklyPartSets(d, today, { includeLight: false }), { 背中: 3 });
+  assert.deepEqual(weeklyPartSets(d, today, { weekStartsMonday: false }), { 背中: 3, 胸: 2, 肩: 1 });
+  assert.deepEqual(weeklyPartSets(d, '2026-10-18', { weekStartsMonday: false }), { 肩: 1 });
+});
+
+test('resolvePlanExercise reuses existing ids and active names, keeps drafts stable until registration', () => {
+  const d = coachData();
+  const item = coachPlan().exercises[2];
+  const resolved = resolvePlanExercise(d, item);
+  assert.ok(resolved.isNew);
+  assert.equal(resolved.exerciseId, resolved.newExercise.id);
+  assert.deepEqual(resolvePlanExercise(d, item), resolved);
+  d.exercises.push(resolved.newExercise);
+  assert.equal(resolvePlanExercise(d, item).isNew, false);
+  assert.equal(resolvePlanExercise(d, { ...item, exerciseId: 'row' }).name, 'ロー');
+  assert.equal(resolvePlanExercise(d, { exerciseId: 'unknown' }), null);
+  d.exercises.at(-1).archived = true;
+  assert.equal(resolvePlanExercise(d, item), null);
+  assert.ok(!buildDailyPlan(d, coachPlan(), today).exercises.some(e => e.name === resolved.name));
+  // 同名種目を本人が明示的に登録した場合は、その現役の ID を使える。
+  d.exercises.push({ ...resolved.newExercise, archived: false, id: 'user-added' });
+  assert.equal(resolvePlanExercise(d, item).exerciseId, 'user-added');
+  assert.equal(resolvePlanExercise(d, { exerciseId: resolved.exerciseId }), null);
+});
+
+test('buildDailyPlan returns one stable prescription for display, training and evaluation', () => {
+  const d = coachData(), p = coachPlan();
+  p.exercises.push(structuredClone(p.exercises[2]), p.exercises[0]);
+  const before = structuredClone([d, p]);
+  const daily = buildDailyPlan(d, p, today);
+  assert.deepEqual(buildDailyPlan(d, p, today), daily);
+  assert.deepEqual([d, p], before);
+  assert.equal(daily.status, 'ready');
+  assert.equal(daily.planId, p.id);
+  assert.equal(daily.variant, 'standard');
+  assert.match(daily.reason, /背中が3セット.*肩が0セットです。/);
+  assert.equal(daily.exercises.length, 3);
+  assert.deepEqual(daily.exercises.map(e => e.name), ['ロー', 'レイズ', 'プルアパート']);
+  assert.deepEqual(daily.exercises[0], {
+    exerciseId: 'row', newExercise: null, name: 'ロー', type: 'band', part: '背中',
+    load: { bandId: 'k', kg: null }, cue: '肘を腰に向けます。', sets: 3,
+    targets: [13, 11, 9], isNew: false
+  });
+  const raise = daily.exercises.find(e => e.exerciseId === 'raise');
+  assert.equal(raise.cue, '肘を曲げます。');
+  assert.deepEqual(raise.load, { kg: 2, bandId: null });
+  assert.equal(raise.targets[0], 14);
+  assert.equal(daily.exercises.filter(e => e.isNew).length, 1);
+  assert.match(buildDailyPlan(d, p, today, { weekStartsMonday: false }).reason, /肩が1セット/);
+  assert.deepEqual(buildDailyPlan(d, p, today, { variant: 'alt' }).exercises.map(e => e.part), ['胸', '脚']);
+});
+
+test('short keeps normal load and first targets, budgets rests and time exercises, and counts toward line', () => {
+  const d = coachData(), p = coachPlan();
+  const short = buildDailyPlan(d, p, today, { variant: 'short' });
+  assert.equal(short.light, false);
+  assert.ok(short.estimatedMinutes <= 10);
+  assert.deepEqual(short.exercises.map(e => [e.part, e.sets, e.targets[0]]), [['背中', 2, 13], ['肩', 2, 14]]);
+  d.sessions.push(ses(today, [set({ exerciseId: 'row', bandId: 'k', reps: 14 })],
+    { variant: short.variant, light: short.light }));
+  assert.equal(history(d, 'row', '2026-10-21').values[0], 14);
+  d.settings.restSec = 300;
+  const timed = coachPlan({ exercises: [
+    { sets: 3, target: 160, newExercise: { name: 'プランク', type: 'time', part: '体幹' } }
+  ] });
+  const one = buildDailyPlan(d, timed, today, { variant: 'short' });
+  assert.deepEqual(one.exercises[0].targets, [160]);
+  assert.equal(one.estimatedMinutes, 3);
+});
+
+test('avoid applies to every variant, waiting plans and alternative fallback until explicitly cleared', () => {
+  const d = coachData();
+  d.sessions[0].feedback = { discomfort: ['背中', '肩'] };
+  d.sessions.push(ses(today, [], { feedback: { effort: 'just' } }),
+    ses('2026-10-21', [], { feedback: { discomfort: [] } }));
+  for (const plan of [coachPlan(), null]) {
+    for (const variant of ['standard', 'short', 'alt']) {
+      const result = buildDailyPlan(d, plan, today, { variant });
+      assert.ok(result.exercises.every(e => !['背中', '肩'].includes(e.part)));
+      assert.match(result.reason, /背中・肩を除外/);
+    }
+  }
+  const p = coachPlan({ exercises: coachPlan().exercises.slice(0, 2) });
+  assert.deepEqual(buildDailyPlan(d, p, today).exercises, []);
+  assert.deepEqual(buildDailyPlan(d, p, today, { avoidParts: [], variant: 'alt' }).exercises.map(e => e.part), ['胸', '脚']);
+  d.sessions[2].feedback.discomfort = [];
+  assert.equal(buildDailyPlan(d, p, today).exercises.length, 2);
+  assert.deepEqual(buildDailyPlan(d, p, today, { avoidParts: ['肩'] }).exercises.map(e => e.part), ['背中']);
+});
+
+test('waiting, upcoming and ended plans use preferences and actual history without borrowing expired targets', () => {
+  const d = coachData();
+  d.settings.coach = { priorityParts: ['肩'], daysPerWeek: 2, minutes: 4 };
+  for (const [plan, day, status] of [[null, today, 'waiting'], [coachPlan(), '2026-11-16', 'ended'],
+    [coachPlan(), '2026-10-01', 'upcoming']]) {
+    const result = buildDailyPlan(d, plan, day);
+    assert.equal(result.status, status);
+    assert.equal(result.planId, null);
+    assert.equal(result.exercises[0].exerciseId, 'raise');
+    assert.deepEqual(result.exercises[0].targets, day < '2026-10-18' ? [10, 10] : [12, 12]);
+    assert.ok(result.estimatedMinutes <= 4);
+  }
+  assert.deepEqual(buildDailyPlan(data({ exercises: [] }), null, today).exercises, []);
+});
+
+test('weekly goals change choices and new loads never inherit previous targets', () => {
+  const p = coachPlan(), d = coachData();
+  p.phase.weeklySets.背中 = 3;
+  assert.deepEqual(buildDailyPlan(d, p, today).exercises.map(e => e.part), ['肩', '胸']);
+  p.phase.weeklySets.背中 = 8;
+  p.exercises[0].bandId = 'r';
+  p.exercises[0].target = null;
+  assert.deepEqual(buildDailyPlan(d, p, today).exercises[0].targets, [10, 10, 10]);
+  p.exercises[0].bandId = 'missing';
+  assert.ok(buildDailyPlan(d, p, today).exercises.every(e => e.exerciseId !== 'row'));
+});
+
+test('comparison uses first normal sets at identical load nearest four weeks, including today', () => {
+  const row = (date, reps, bandId = 'k', light = false) => ses(date, [
+    set({ exerciseId: 'row', bandId, reps }), set({ exerciseId: 'row', bandId, reps: 99 })
+  ], { light });
+  const d = coachData({ sessions: [
+    row(today, 11), row('2026-10-21', 13), row('2026-10-01', 14),
+    row('2026-09-23', 15), row('2026-09-22', 20, 'r'), row('2026-09-22', 30, 'k', true),
+    row('2026-09-01', 3), row('2026-09-29', 18)
+  ] });
+  const comparison = exerciseProgressComparison(d, 'row', today);
+  assert.equal(comparison.kind, 'month');
+  assert.equal(comparison.fromDate, '2026-09-23');
+  assert.equal(comparison.toDate, today);
+  assert.equal(comparison.delta, -4);
+  assert.deepEqual(comparison.points.map(p => p.value), [3, 15, 18, 14, 11]);
+  assert.equal(exerciseProgressComparison(d, 'unknown', today), null);
+  d.sessions = [row('2026-09-29', 11), row(today, 11)];
+  assert.equal(exerciseProgressComparison(d, 'row', today).kind, 'month');
+  d.sessions[0].date = '2026-09-30';
+  assert.equal(exerciseProgressComparison(d, 'row', today).kind, 'since');
+  assert.equal(exerciseProgressComparison(d, 'row', today).delta, 0);
+});
+
+test('new band is a transfer with actual values, not a decline or a gain versus another load', () => {
+  const d = coachData();
+  d.sessions.push(ses('2026-10-17', [set({ exerciseId: 'row', bandId: 'r', reps: 20 })]));
+  const first = exerciseProgressComparison(d, 'row', today);
+  assert.equal(first.kind, 'first');
+  assert.equal(first.delta, null);
+  assert.deepEqual(latestLoadTransfer(d, 'row', today), {
+    fromDate: '2026-10-17', toDate: '2026-10-19', fromLoadLabel: '赤', toLoadLabel: '黒',
+    fromValue: 20, toValue: 12
+  });
+  d.sessions.push(ses(today, [set({ exerciseId: 'row', bandId: 'k', reps: 10 })]));
+  assert.equal(exerciseProgressComparison(d, 'row', today).delta, -2);
+  assert.equal(latestLoadTransfer(d, 'row', today).toValue, 12);
+  d.bands[1].order = 3;
+  assert.equal(latestLoadTransfer(d, 'row', today), null);
+  assert.equal(exerciseProgressComparison(d, 'row', today).delta, -2);
+});
+
+test('transfer requires real prior records and an increase in kg or a linked stage', () => {
+  const d = coachData();
+  d.exercises[0].nextId = 'legs';
+  d.sessions.push(ses(today, [set({ exerciseId: 'legs', reps: 8 }), set({ exerciseId: 'raise', kg: 2.5, reps: 9 })]));
+  assert.equal(latestLoadTransfer(d, 'legs', today), null);
+  assert.equal(latestLoadTransfer(d, 'raise', today).toLoadLabel, '2.5kg');
+  d.sessions[0].sets.push(set({ reps: 20 }));
+  assert.deepEqual(latestLoadTransfer(d, 'legs', today), {
+    fromDate: '2026-10-19', toDate: today, fromLoadLabel: '腕立て', toLoadLabel: 'スクワット',
+    fromValue: 20, toValue: 8
+  });
+  d.sessions[2].sets[1].kg = 1;
+  assert.equal(latestLoadTransfer(d, 'raise', today), null);
+  d.sessions[2].light = true;
+  assert.equal(latestLoadTransfer(d, 'legs', today), null);
+});
+
+test('unrepliedCoachItems matches each ref, regardless of newer posts, ignoring blank or private notes', () => {
+  const d = data({
+    messages: [{ id: 'm', text: '相談', at: '2026-10-18T21:30:00+09:00' }],
+    sessions: [ses(today, [], { toCoach: true, note: '報告' }), ses('2026-10-17', [], { note: '私用' }),
+      ses('2026-10-16', [], { toCoach: true, note: ' ' })]
+  });
+  const posts = [{ kind: 'weekly', ref: ['m'], at: '2026-10-22' }, { kind: 'reply', ref: ['unrelated'] }];
+  assert.deepEqual(unrepliedCoachItems(d, posts).map(item => item.id), ['s' + today, 'm']);
+  posts.push({ kind: 'reply', ref: ['m'] });
+  assert.equal(unrepliedCoachItems(d, posts)[0].kind, 'memo');
+  posts.push({ kind: 'reply', ref: ['s' + today] });
+  assert.deepEqual(unrepliedCoachItems(d, posts), []);
+});
+
+test('coach principles keep primary studies separate from application thresholds', () => {
+  assert.deepEqual(COACH_PRINCIPLES.research.map(entry => entry.url), [
+    'https://pubmed.ncbi.nlm.nih.gov/36199287/', 'https://pubmed.ncbi.nlm.nih.gov/30153194/'
+  ]);
+  assert.match(COACH_PRINCIPLES.rules.join(''), /20回/);
+  assert.doesNotMatch(COACH_PRINCIPLES.research.map(r => r.text).join(''), /20回|60秒/);
+});
+
+test('weekly targets of zero remove the part from every variant, even the fallback', () => {
+  const p = coachPlan(), d = coachData();
+  p.phase.weeklySets.背中 = 0;
+  p.exercises = p.exercises.slice(0, 2);
+  for (const variant of ['standard', 'short', 'alt']) {
+    const daily = buildDailyPlan(d, p, today, { variant });
+    assert.ok(daily.exercises.every(e => e.part !== '背中'));
+  }
+});
+
+test('daily plan and progress use seconds for time exercises and omit light records', () => {
+  const d = data({
+    exercises: [ex({ type: 'time', part: '体幹', name: 'プランク' })],
+    sessions: [ses('2026-10-12', [set({ sec: 25 })]), ses('2026-10-18', [set({ sec: 30 })]),
+      ses('2026-10-19', [set({ sec: 55 })], { light: true })]
+  });
+  assert.equal(exerciseProgressComparison(d, 'e1', today).delta, 5);
+  assert.equal(buildDailyPlan(d, null, today).exercises[0].targets[0], 35);
+});
+
+test('plannedFirstSetResult uses the frozen daily target and never scores another load against it', () => {
+  const d = coachData(), p = coachPlan();
+  const daily = buildDailyPlan(d, p, today, { variant: 'short' });
+  const actual = set({ exerciseId: 'raise', kg: 2, reps: 13 });
+  assert.equal(firstSetResult(d, 'raise', today, actual).kind, 'clear');
+  assert.deepEqual(plannedFirstSetResult(daily, actual), { kind: 'short', diff: 1 });
+  assert.deepEqual(plannedFirstSetResult(daily, { ...actual, reps: 14 }), { kind: 'clear' });
+  assert.deepEqual(plannedFirstSetResult(daily, { ...actual, kg: 3 }), { kind: 'newload' });
+  assert.equal(plannedFirstSetResult(daily, set()), null);
+});
+
+test('preferences and joint answers normalize independently without adding optional fields', () => {
+  const d = data({ exercises: [ex({ preference: 'prefer' }), ex({ id: 'b', preference: 'bad' }), ex({ id: 'c' })],
+    sessions: [ses(today, [], { feedback: { effort: 'hard', discomfort: ['腕'], jointExercises: ['e1', 'e1', 1, 'missing'] } }),
+      ses('2026-10-19', [], { feedback: { jointExercises: [] } }),
+      ses('2026-10-18', [], { feedback: { jointExercises: [null] } })] });
+  const clean = parseImport(JSON.stringify(d));
+  assert.equal(clean.exercises[0].preference, 'prefer');
+  for (const item of clean.exercises.slice(1)) assert.ok(!('preference' in item));
+  assert.deepEqual(clean.sessions.map(item => item.feedback), [
+    { effort: 'hard', discomfort: ['腕'], jointExercises: ['e1'] }, { jointExercises: [] }, undefined]);
+});
+
+test('same-part ranking keeps the other part in place and swaps exclude duplicates and blocked moves', () => {
+  const d = coachData();
+  d.exercises[0].preference = 'less';
+  for (const [id, preference] of [['other'], ['best', 'prefer'], ['skip', 'avoid'], ['joint'], ['deleted']]) {
+    d.exercises.push(ex({ id, name: id, preference, archived: id === 'deleted' }));
+  }
+  d.sessions[0].feedback = { jointExercises: ['joint'] };
+  const plan = coachPlan({ priority: ['胸', '肩'], exercises: d.exercises.map(e => ({ exerciseId: e.id, sets: 1 })) });
+  const before = structuredClone(d);
+  for (const p of [plan, null]) {
+    const moves = buildDailyPlan(d, p, today).exercises;
+    assert.deepEqual(moves.filter(e => e.part === '胸').map(e => e.exerciseId), ['best', 'other', 'e1']);
+    assert.notEqual(moves[1].part, '胸');
+  }
+  assert.deepEqual(swapCandidates(d, 'other').map(e => e.id), ['best', 'e1']);
+  assert.deepEqual(swapCandidates(d, 'e1', { excludeIds: ['other'] }).map(e => e.id), ['best']);
+  assert.deepEqual(swapCandidates(d, 'e1', { avoidParts: ['胸'] }), []);
+  assert.deepEqual(d, before);
+});
+
+test('joint report survives unrelated feedback and replaces just one move using its own prescription', () => {
+  const d = coachData();
+  d.exercises.push(ex({ id: 'other', name: '代替', type: 'time', part: '背中' }));
+  d.sessions[0].feedback = { jointExercises: ['row'] };
+  d.sessions.push(ses(today, [], { feedback: { effort: 'easy', discomfort: [] } }),
+    ses('2026-10-21', [], { feedback: { jointExercises: [] } }));
+  const p = coachPlan({ exercises: coachPlan().exercises.slice(0, 2) });
+  const daily = () => buildDailyPlan(d, p, today);
+  assert.deepEqual(daily().exercises.map(e => e.exerciseId), ['other', 'raise']);
+  assert.deepEqual(daily().exercises[0].targets, [30, 30, 30]);
+  d.sessions[2].feedback.jointExercises = [];
+  assert.equal(daily().exercises[0].exerciseId, 'row');
+  d.exercises[1].preference = 'avoid';
+  assert.equal(daily().exercises[0].exerciseId, 'other');
+});
+
+test('live targets scale symmetrically, respect load, bounds and preserve first-set scoring', () => {
+  const reps = ex(), timed = ex({ type: 'time' });
+  const targets = Object.freeze([10, 8, 2]);
+  assert.deepEqual(adjustRemainingTargets(reps, targets, 13, true), [10, 10, 4]);
+  assert.deepEqual(adjustRemainingTargets(reps, targets, 7, true), [10, 6, 1]);
+  assert.deepEqual(adjustRemainingTargets(reps, targets, 11, true), targets);
+  assert.deepEqual(adjustRemainingTargets(reps, targets, 20, false), targets);
+  assert.deepEqual(adjustRemainingTargets(timed, [30, 25], 39, true), [30, 25]);
+  assert.deepEqual(adjustRemainingTargets(timed, [30, 25], 40, true), [30, 30]);
+  assert.deepEqual(adjustRemainingTargets(timed, [30, 10], 10, true), [30, 5]);
+  assert.deepEqual(adjustRemainingTargets(reps, targets, 200, true), [10, 11, 5]);
+  const actual = set({ reps: 7 });
+  const adjusted = adjustRemainingTargets(reps, targets, actual.reps, true);
+  assert.deepEqual(plannedFirstSetResult({ exercises: [{ ...reps, exerciseId: 'e1', load: {}, targets: adjusted }] },
+    actual), { kind: 'short', diff: 3 });
+});
+
+test('H2: imported prescriptions drive history, feed and counts at the recorded load only', () => {
+  const planned = [{ exerciseId: 'row', target: 10, bandId: 'r', kg: null }];
+  const d = coachData();
+  d.sessions.push(ses(today, [set({ exerciseId: 'row', bandId: 'r', reps: 10 })],
+    { planned: [...planned, { exerciseId: 'raise', target: -2 }, null] }));
+  const restored = parseImport(JSON.stringify(d));
+  assert.deepEqual(restored.sessions.at(-1).planned, planned);
+  assert.ok(!('planned' in restored.sessions[0]));
+  assert.equal(clearCount(restored, 'row'), 1);
+  assert.equal(lineHistory(restored, 'row').at(-1).value, 10);
+  assert.match(feed(restored, today).find(item => item.kind === 'clear').text, /10.*突破/);
+  restored.sessions.at(-1).sets[0].bandId = 'k';
+  assert.equal(clearCount(restored, 'row'), 0);
+});
+
+test('H4: a renamed, joint-excluded coach exercise cannot come back under a suffix', () => {
+  const d = coachData(), p = coachPlan();
+  const original = resolvePlanExercise(d, p.exercises[2]);
+  d.exercises.push({ ...original.newExercise, name: '変更後' });
+  d.sessions[0].feedback = { jointExercises: [original.exerciseId] };
+  assert.ok(!buildDailyPlan(d, p, today).exercises.some(e => e.name === original.name));
+});
+
+test('comparison uses month only within 21 to 45 days and selection explains the weekly gap once', () => {
+  const d = data({ sessions: [ses('2026-09-04', [set({ reps: 9 })]), ses(today, [set({ reps: 10 })])] });
+  assert.equal(exerciseProgressComparison(d, 'e1', today).kind, 'since');
+  d.sessions[0].date = '2026-09-05';
+  assert.equal(exerciseProgressComparison(d, 'e1', today).kind, 'month');
+  assert.equal(buildDailyPlan(coachData({ sessions: [] }), coachPlan(), today).reason, '今週は背中・肩ともに未実施です。');
 });

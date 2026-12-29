@@ -6,15 +6,18 @@
  * @property {'胸'|'背中'|'脚'|'肩'|'腕'|'体幹'|'全身'} part
  * @property {string|null} nextId
  * @property {boolean} archived
+ * @property {string} [cue]
+ * @property {'prefer'|'less'|'avoid'} [preference]
  *
  * @typedef {{id: string, name: string, order: number, note: string}} Band
  * @typedef {{id: string, name: string, exerciseIds: string[], sets: number, setCounts?: Record<string,number>}} Template
  * @typedef {{exerciseId: string, reps: number|null, sec: number|null, kg: number|null, bandId: string|null}} Set
- * @typedef {{id: string, date: string, light: boolean, note: string, toCoach?: boolean, sets: Set[]}} Session
+ * @typedef {{effort?: 'easy'|'just'|'hard', discomfort?: string[], jointExercises?: string[]}} Feedback
+ * @typedef {{id: string, date: string, light: boolean, note: string, toCoach?: boolean, sets: Set[], planId?: string, variant?: 'standard'|'short'|'alt'|'custom', feedback?: Feedback, planned?: {exerciseId: string, target: number, bandId: string|null, kg: number|null, line?: boolean}[]}} Session
  * @typedef {{id: string, at: string, text: string}} Message
  * @typedef {{date: string, reason: '風邪'|'疲れ'|'予定'|'その他'}} Skip
  * @typedef {{date: string, kg: number, waist: number|null}} Body
- * @typedef {{restSec: number, targetDays?: number}} Settings
+ * @typedef {{restSec: number, targetDays?: number, coach?: {daysPerWeek?: number, minutes?: number, priorityParts?: string[]}}} Settings
  * @typedef {{version: 1, updatedAt: string, exercises: Exercise[], bands: Band[], templates: Template[], sessions: Session[], messages?: Message[], reflections?: Message[], skips: Skip[], body: Body[], settings: Settings}} Data
  */
 
@@ -125,9 +128,21 @@ export function lineResult(l, firstValue) {
     : { kind: 'short', diff: l.value - firstValue };
 }
 
+// 同日の複数セッションでも、実際にこのセットを記録した時の目標を使う。
+export function recordedTarget(data, date, set) {
+  const session = data.sessions.find(s => s.date === date && s.sets.includes(set));
+  return session?.planned?.find(p => p.exerciseId === set.exerciseId);
+}
+
+function targetResult(ex, load, target, set) {
+  if (!sameLoad(ex, load, set)) return { kind: 'newload' };
+  return lineResult({ kind: 'line', value: target }, value(ex, set));
+}
+
 /** @param {Data} data @param {Set} set */
-export function firstSetResult(data, exerciseId, date, set) {
+export function firstSetResult(data, exerciseId, date, set, planned = recordedTarget(data, date, set)) {
   const ex = data.exercises.find(ex => ex.id === exerciseId);
+  if (planned) return targetResult(ex, planned, planned.target, set);
   const target = line(data, exerciseId, date);
   const h = history(data, exerciseId, date);
   if (h.values.length && load(data, ex, set) !== h.load) return { kind: 'newload' };
@@ -304,12 +319,7 @@ export function weekStats(data, today) {
   const sessions = inRange(data.sessions, start, end);
   const days = new Set(sessions.map(session => session.date)).size;
 
-  const partSets = {};
-  for (const ex of data.exercises) {
-    const count = sessions.reduce((sum, session) =>
-      sum + session.sets.filter(set => set.exerciseId === ex.id).length, 0);
-    if (count > 0) partSets[ex.part] = (partSets[ex.part] ?? 0) + count;
-  }
+  const partSets = countPartSets(data, sessions);
   return {
     days, partSets,
     marks: marksInRange(data, start, end)
@@ -351,11 +361,12 @@ export function feed(data, today) {
   for (const ex of data.exercises) {
     const first = firstSet(current, ex, session);
     if (first) {
-      const l = line(current, ex.id, session.date);
+      const planned = recordedTarget(current, session.date, first);
+      const goal = planned?.target ?? line(current, ex.id, session.date).value;
       if (firstSetResult(current, ex.id, session.date, first).kind === 'clear') {
         items.push({
           id: `clear:${ex.id}:${session.date}`, at: session.date,
-          kind: 'clear', text: `${ex.name} ライン${l.value}を突破`
+          kind: 'clear', text: `${ex.name} ${planned && !planned.line ? '目安' : 'ライン'}${goal}を突破`
         });
       }
     }
@@ -412,6 +423,14 @@ export function coachTimeline(data, posts) {
     ...data.sessions.filter(session => session.toCoach === true && session.note.trim())
       .map(session => ({ id: session.id, at: session.date, kind: 'memo', text: session.note }))
   ].sort((a, b) => coachTimestamp(b.at) - coachTimestamp(a.at));
+}
+
+/** 新しい順。投稿時刻や既読状態は返信の有無に関係しない。 */
+export function unrepliedCoachItems(data, posts) {
+  const answered = new Set(posts.flatMap(post =>
+    post.kind === 'reply' && Array.isArray(post.ref) ? post.ref.filter(isText) : []));
+  return coachTimeline(data, []).filter(item =>
+    (item.kind === 'message' || item.kind === 'memo') && !answered.has(item.id));
 }
 
 /** @param {string} at @param {Date} now */
@@ -501,6 +520,61 @@ const skipReasons = ['風邪', '疲れ', '予定', 'その他'];
 const isObject = x => x !== null && typeof x === 'object' && !Array.isArray(x);
 const isText = x => typeof x === 'string';
 const isNumber = x => typeof x === 'number' && Number.isFinite(x);
+const positiveInt = n => Number.isSafeInteger(n) && n > 0;
+const variants = ['standard', 'short', 'alt'];
+
+function cleanParts(parts) {
+  if (!Array.isArray(parts)) return undefined;
+  const valid = [...new Set(parts.filter(part => exerciseParts.includes(part)))];
+  // 壊れた回答だけの配列を「違和感なし」に変換しない。
+  return valid.length || !parts.length ? valid : undefined;
+}
+
+function normalizeCoachFields({ exercises, sessions, settings }) {
+  for (const ex of exercises) {
+    if (!isText(ex.cue)) delete ex.cue;
+    if (!['prefer', 'less', 'avoid'].includes(ex.preference)) delete ex.preference;
+  }
+  const coach = settings.coach;
+  delete settings.coach;
+  if (isObject(coach)) {
+    const clean = {};
+    if (positiveInt(coach.daysPerWeek) && coach.daysPerWeek <= 7) clean.daysPerWeek = coach.daysPerWeek;
+    if (positiveInt(coach.minutes) && coach.minutes <= 24 * 60) clean.minutes = coach.minutes;
+    const parts = cleanParts(coach.priorityParts);
+    if (parts) clean.priorityParts = parts;
+    if (Object.keys(clean).length) settings.coach = clean;
+  }
+  const exerciseIds = new Set(exercises.map(ex => ex.id));
+  for (const session of sessions) {
+    if (!isText(session.planId)) delete session.planId;
+    if (![...variants, 'custom'].includes(session.variant)) delete session.variant;
+    const planned = session.planned;
+    delete session.planned;
+    if (Array.isArray(planned)) {
+      const valid = planned.flatMap(item => {
+        if (!isObject(item) || !positiveInt(item.target)) return [];
+        const ex = exercises.find(e => e.id === item.exerciseId);
+        if (!ex || (ex.type === 'weight' && (!isNumber(item.kg) || item.kg < 0)) ||
+            (ex.type === 'band' && item.bandId != null && !nonBlank(item.bandId))) return [];
+        const goal = { exerciseId: ex.id, target: item.target, ...loadOf(ex, item) };
+        if (item.line === true) goal.line = true;
+        return [goal];
+      });
+      if (valid.length) session.planned = valid;
+    }
+    const feedback = session.feedback;
+    delete session.feedback;
+    if (!isObject(feedback)) continue;
+    const clean = {};
+    if (['easy', 'just', 'hard'].includes(feedback.effort)) clean.effort = feedback.effort;
+    const parts = cleanParts(feedback.discomfort);
+    if (parts) clean.discomfort = parts;
+    const joints = cleanJointIds(feedback.jointExercises, exerciseIds);
+    if (joints) clean.jointExercises = joints;
+    if (Object.keys(clean).length) session.feedback = clean;
+  }
+}
 const isDate = x => isText(x) && /^\d{4}-\d{2}-\d{2}$/.test(x);
 
 /** 不正な要素は除き、重複 id は先勝ちにする。 */
@@ -579,6 +653,7 @@ function normalizeData(result) {
         ? result.settings.restSec : 90
     }
   };
+  normalizeCoachFields(normalized);
   for (const session of normalized.sessions) {
     if ('toCoach' in session && typeof session.toCoach !== 'boolean') delete session.toCoach;
   }
@@ -611,6 +686,431 @@ export function parseImport(text) {
   } catch {
     throw new Error('読み込めないファイルです');
   }
+}
+
+// plan.json は一部だけ壊れていても処方全体を採用しない。
+const nonBlank = x => isText(x) && x.trim().length > 0;
+const validDay = x => isDate(x) && Number.isFinite(Date.parse(x)) &&
+  new Date(x).toISOString().slice(0, 10) === x;
+const textList = x => Array.isArray(x) && x.every(nonBlank);
+
+function validPlanExercise(item) {
+  if (!isObject(item) || !positiveInt(item.sets)) return false;
+  const { exerciseId, newExercise: draft, bandId, kg, target, cue } = item;
+  if (exerciseId == null && draft == null) return false;
+  if (draft != null && (!isObject(draft) || !nonBlank(draft.name) ||
+      (draft.id !== undefined && !nonBlank(draft.id)) ||
+      !exerciseTypes.includes(draft.type) || !exerciseParts.includes(draft.part))) return false;
+  return (exerciseId == null || nonBlank(exerciseId)) &&
+    (bandId == null || nonBlank(bandId)) && (kg == null || (isNumber(kg) && kg >= 0)) &&
+    (target == null || positiveInt(target)) && (cue === undefined || isText(cue));
+}
+
+export function parsePlan(text) {
+  let plan;
+  try {
+    plan = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (!isObject(plan) || plan.version !== 1 || !nonBlank(plan.id) ||
+      !nonBlank(plan.generatedAt) ||
+      (plan.basedOnUpdatedAt !== undefined && !isText(plan.basedOnUpdatedAt)) ||
+      (plan.reviewOn !== undefined && !validDay(plan.reviewOn))) return null;
+  const { phase, priority, exercises, review } = plan;
+  if (!isObject(phase) || !validDay(phase.start) || !validDay(phase.end) ||
+      phase.start > phase.end || !nonBlank(phase.goal) || !isObject(phase.weeklySets) ||
+      !Object.entries(phase.weeklySets).every(([part, count]) =>
+        exerciseParts.includes(part) && Number.isSafeInteger(count) && count >= 0) ||
+      (phase.stages !== undefined && !textList(phase.stages))) return null;
+  if (!Array.isArray(priority) || !priority.every(part => exerciseParts.includes(part)) ||
+      !Array.isArray(exercises) || !exercises.length || !exercises.every(validPlanExercise)) return null;
+  if (review !== undefined && (!isObject(review) || !nonBlank(review.decision) ||
+      !nonBlank(review.reason) || (review.refs !== undefined && !textList(review.refs)) ||
+      (review.principles !== undefined && !textList(review.principles)))) return null;
+
+  plan.priority = [...new Set(priority)];
+  for (const item of exercises) {
+    if (item.newExercise) item.newExercise.name = item.newExercise.name.trim();
+  }
+  return plan;
+}
+
+export function weeklyPartSets(data, today, { weekStartsMonday = true, includeLight = true } = {}) {
+  const start = weekStartsMonday ? weekStart(today) : dateOffset(weekStart(dateOffset(today, 1)), -1);
+  const sessions = inRange(data.sessions, start, today);
+  return countPartSets(data, includeLight ? sessions : sessions.filter(s => !s.light));
+}
+
+function countPartSets(data, sessions) {
+  const byId = new Map(data.exercises.map(ex => [ex.id, ex.part]));
+  const result = {};
+  for (const session of sessions) {
+    for (const set of session.sets) {
+      const part = byId.get(set.exerciseId);
+      if (part) result[part] = (result[part] ?? 0) + 1;
+    }
+  }
+  return result;
+}
+
+export function phaseProgress(plan, today) {
+  if (!plan?.phase) return null;
+  const { start, end } = plan.phase;
+  const week = day => Math.floor((Date.parse(day) - Date.parse(start)) / (7 * 86400000)) + 1;
+  const totalWeeks = week(end);
+  const label = day => day.slice(5).split('-').map(Number).join('/');
+  return {
+    currentWeek: Math.max(0, Math.min(totalWeeks, week(today))), totalWeeks,
+    periodLabel: `${label(start)} 〜 ${label(end)}`,
+    status: today < start ? 'upcoming' : today > end ? 'ended' : 'active'
+  };
+}
+
+export const COACH_PRINCIPLES = {
+  research: [
+    {
+      id: 'plotkin-2022', title: 'Plotkin ほか（2022）',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/36199287/',
+      text: '経験者が脚を鍛えた8週間の試験では、重さを増やした群と回数を増やした群の両方で筋肉の成長が見られました。'
+    },
+    {
+      id: 'schoenfeld-2019', title: 'Schoenfeld ほか（2019）',
+      url: 'https://pubmed.ncbi.nlm.nih.gov/30153194/',
+      text: '経験者の男性が各種目を1・3・5セット行う群に分かれた試験では、上腕や太ももの一部でセット数の多い群のほうが筋厚の増加が大きくなりました。'
+    }
+  ],
+  rules: [
+    '週のセット数は計画ごとに決めます。軽めの日もセット数に含めます。',
+    '通常日の1セット目が20回、時間の種目は60秒に達したら負荷を見直します。',
+    '違和感を記録した部位は、この端末で次回の候補から外します。'
+  ]
+};
+
+function loadOf(ex, set) {
+  return {
+    bandId: ex.type === 'band' ? set.bandId ?? null : null,
+    kg: ex.type === 'weight' ? set.kg ?? null : null
+  };
+}
+
+// バンドの強さの順番を変えても、同一負荷かどうかは ID で判定する。
+export function sameLoad(ex, a, b) {
+  if (ex.type === 'band') return a.bandId === b.bandId;
+  if (ex.type === 'weight') return a.kg === b.kg;
+  return true;
+}
+
+function firstRecords(data, ex, today) {
+  if (!ex) return [];
+  return data.sessions.filter(s => s.light === false && s.date <= today)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .flatMap(session => {
+      const set = firstSet(data, ex, session);
+      return set ? [{ date: session.date, set, value: value(ex, set) }] : [];
+    });
+}
+
+function loadLabel(data, ex, set) {
+  if (ex.type === 'weight') return set.kg == null ? '重量未記録' : set.kg + 'kg';
+  if (ex.type === 'band') return data.bands.find(b => b.id === set.bandId)?.name ?? 'バンド未登録';
+  return '自重';
+}
+
+export function exerciseProgressComparison(data, exerciseId, today) {
+  const ex = data.exercises.find(e => e.id === exerciseId);
+  const records = firstRecords(data, ex, today);
+  const latest = records.at(-1);
+  if (!latest) return null;
+  const points = records.filter(r => sameLoad(ex, r.set, latest.set))
+    .map(({ date, value }) => ({ date, value }));
+  // 記録が途絶えた期間を比較期間に含めない。最新の実施日から4週間前に最も近い日を使う。
+  const cutoff = dateOffset(latest.date, -21);
+  const reference = Date.parse(dateOffset(latest.date, -28));
+  const distance = r => Math.abs(Date.parse(r.date) - reference);
+  const earliest = dateOffset(latest.date, -45);
+  const month = points.filter(r => earliest <= r.date && r.date <= cutoff)
+    .sort((a, b) => distance(a) - distance(b))[0];
+  const from = month ?? (points.length > 1 ? points[0] : null);
+  return {
+    kind: month ? 'month' : from ? 'since' : 'first',
+    fromDate: from?.date ?? null, toDate: latest.date,
+    fromValue: from?.value ?? null, toValue: latest.value,
+    delta: from ? latest.value - from.value : null,
+    loadLabel: loadLabel(data, ex, latest.set), points
+  };
+}
+
+export function latestLoadTransfer(data, exerciseId, today) {
+  const ex = data.exercises.find(e => e.id === exerciseId);
+  const records = firstRecords(data, ex, today);
+  if (!records.length) return null;
+  const strength = record => ex.type === 'band'
+    ? data.bands.find(b => b.id === record.set.bandId)?.order
+    : ex.type === 'weight' ? record.set.kg : null;
+  for (let i = records.length - 1; i > 0; i--) {
+    const from = records[i - 1], to = records[i];
+    const before = strength(from), after = strength(to);
+    if (isNumber(before) && isNumber(after) && after > before) {
+      return {
+        fromDate: from.date, toDate: to.date,
+        fromLoadLabel: loadLabel(data, ex, from.set), toLoadLabel: loadLabel(data, ex, to.set),
+        fromValue: from.value, toValue: to.value
+      };
+    }
+  }
+  // 次段階の初回より前に、リンク元の実績がある場合だけ移行として扱う。
+  const to = records[0];
+  const previous = data.exercises.filter(e => e.nextId === exerciseId)
+    .map(e => ({ ex: e, record: firstRecords(data, e, dateOffset(to.date, -1)).at(-1) }))
+    .filter(item => item.record)
+    .sort((a, b) => b.record.date.localeCompare(a.record.date))[0];
+  if (!previous) return null;
+  return {
+    fromDate: previous.record.date, toDate: to.date,
+    fromLoadLabel: previous.ex.name, toLoadLabel: ex.name,
+    fromValue: previous.record.value, toValue: to.value
+  };
+}
+
+export function resolvePlanExercise(data, item) {
+  const draft = item.newExercise;
+  const id = item.exerciseId ?? draft?.id;
+  const draftName = draft?.name.trim();
+  const generated = !id && draftName
+    ? 'coach_' + Array.from(draftName, c => c.codePointAt(0).toString(16)).join('_') : null;
+  // 本人が再登録した現役の同名種目を優先。改名・削除後も元の自動 ID を別 ID で作り直さない。
+  const existing = data.exercises.find(e => e.id === id) ??
+    (draft && (data.exercises.find(e => !e.archived && e.name.trim() === draftName) ??
+      data.exercises.find(e => e.id === generated || e.name.trim() === draftName)));
+  if (existing?.archived || (!existing && !draft)) return null;
+  const name = existing?.name ?? draftName;
+  const exerciseId = existing?.id ?? id ?? generated;
+  const { part, type } = existing ?? draft;
+  const cue = item.cue ?? existing?.cue ?? '';
+  return {
+    exerciseId, name, part, type, cue, isNew: !existing,
+    newExercise: existing ? null : { id: exerciseId, name, part, type, cue, archived: false, nextId: null }
+  };
+}
+
+function cleanJointIds(ids, known) {
+  if (!Array.isArray(ids)) return undefined;
+  const valid = [...new Set(ids.filter(id => nonBlank(id) && known.has(id)))];
+  return valid.length || !ids.length ? valid : undefined;
+}
+
+// 部位と種目は別々に、直近の明示回答（解除の [] を含む）を使う。
+export function exerciseExclusions(data, today) {
+  const known = new Set(data.exercises.map(ex => ex.id));
+  let partDate = '', jointDate = '', avoidParts = [], jointExercises = [];
+  for (const { date, feedback } of data.sessions) {
+    if (!feedback || date > today) continue;
+    const parts = cleanParts(feedback.discomfort);
+    const ids = cleanJointIds(feedback.jointExercises, known);
+    if (parts && date >= partDate) {
+      partDate = date;
+      avoidParts = parts;
+    }
+    if (ids && date >= jointDate) {
+      jointDate = date;
+      jointExercises = ids;
+    }
+  }
+  return { avoidParts, jointExercises };
+}
+
+export function availableExercise(ex, { avoidParts = [], jointExercises = [] }) {
+  return ex && !ex.archived && ex.preference !== 'avoid' &&
+    !avoidParts.includes(ex.part) && !jointExercises.includes(ex.id);
+}
+
+function preferenceRank(ex) {
+  return ex?.preference === 'prefer' ? -1 : ex?.preference === 'less' ? 1 : 0;
+}
+
+export function swapCandidates(data, exerciseId, options = {}) {
+  const source = data.exercises.find(ex => ex.id === exerciseId) ?? options.source;
+  if (!source) return [];
+  const exclusions = { ...exerciseExclusions(data, options.today ?? '9999-12-31'), ...options };
+  const excluded = new Set([exerciseId, ...(options.excludeIds ?? [])]);
+  return data.exercises.filter(ex => ex.part === source.part && !excluded.has(ex.id) &&
+    availableExercise(ex, exclusions) && (ex.type !== 'band' || data.bands.length))
+    .sort((a, b) => preferenceRank(a) - preferenceRank(b));
+}
+
+function provisionalPlan(data) {
+  const { daysPerWeek = 3, priorityParts = [] } = data.settings.coach ?? {};
+  const exercises = data.exercises.filter(ex => !ex.archived)
+    .map(ex => ({ exerciseId: ex.id, sets: 3 }));
+  const weeklySets = Object.fromEntries(data.exercises.map(ex =>
+    [ex.part, 3 * (priorityParts.includes(ex.part) ? daysPerWeek : 1)]));
+  return { priority: priorityParts, phase: { weeklySets }, exercises };
+}
+
+function planCandidates(data, items, exclusions, counts, plan) {
+  const byId = new Map(data.exercises.map(ex => [ex.id, ex]));
+  const ids = new Set(), names = new Set();
+  const candidates = [];
+  const slots = new Map();
+  for (const item of items) {
+    const ex = resolvePlanExercise(data, item);
+    if (!ex || exclusions.avoidParts.includes(ex.part) || ids.has(ex.exerciseId) || names.has(ex.name.trim())) continue;
+    if (ex.type === 'band' && item.bandId != null && !data.bands.some(b => b.id === item.bandId)) continue;
+    const goal = plan.phase.weeklySets[ex.part];
+    if (goal === 0) continue;
+    ids.add(ex.exerciseId);
+    names.add(ex.name.trim());
+    const done = counts[ex.part] ?? 0;
+    const rank = plan.priority.indexOf(ex.part);
+    const slot = {
+      ex, item, reached: goal != null && done >= goal,
+      priority: rank < 0 ? Infinity : rank, ratio: goal ? done / goal : done
+    };
+    if (!slots.has(ex.part)) slots.set(ex.part, []);
+    slots.get(ex.part).push(slot);
+    candidates.push(slot);
+  }
+  // 部位間の順番を保ち、その部位の先頭の枠から相性順に詰める。
+  for (const group of slots.values()) {
+    const eligible = group.filter(({ ex }) => ex.isNew || availableExercise(byId.get(ex.exerciseId), exclusions));
+    const rank = c => preferenceRank(byId.get(c.ex.exerciseId));
+    eligible.sort((a, b) => rank(a) - rank(b));
+    if (!eligible.length) {
+      // 計画内に代わりがなければ登録種目で補う。負荷・目安は引き継がない。
+      const [other] = swapCandidates(data, group[0].ex.exerciseId, exclusions);
+      if (other) {
+        const item = { exerciseId: other.id, sets: group[0].item.sets };
+        eligible.push({ ex: resolvePlanExercise(data, item), item });
+      }
+    }
+    const ordered = eligible.map(({ ex, item }) => ({ ex, item }));
+    group.forEach((slot, i) => Object.assign(slot, ordered[i] ?? { ex: null }));
+  }
+  return candidates.filter(c => c.ex).sort((a, b) => a.reached - b.reached ||
+    a.priority - b.priority || a.ratio - b.ratio);
+}
+
+function dailyPrescription(data, { ex, item }, today) {
+  const id = ex.exerciseId;
+  const last = ex.isNew ? null : recent(data, id, today, 1)[0];
+  const previous = last?.sets.filter(s => s.exerciseId === id) ?? [];
+  const initial = previous[0] ?? {};
+  const load = loadOf(ex, {
+    kg: item.kg ?? initial.kg ?? 5,
+    bandId: ex.type === 'band' ? item.bandId ?? initial.bandId ?? nextBand(data, -Infinity)?.id : null
+  });
+  const comparable = previous.length && sameLoad(ex, initial, load);
+  const first = item.target ?? (comparable ? line(data, id, today).value ?? value(ex, initial)
+    : ex.type === 'time' ? 30 : 10);
+  const targetAt = index => {
+    const set = previous[index];
+    return index && set && sameLoad(ex, set, load) && value(ex, set) > 0
+      ? Math.min(first, value(ex, set)) : first;
+  };
+  return { load, targetAt };
+}
+
+export function replacementPrescription(data, exerciseId, sets, today, plan) {
+  const item = plan?.exercises.find(item => resolvePlanExercise(data, item)?.exerciseId === exerciseId) ?? {};
+  const ex = resolvePlanExercise(data, { exerciseId, cue: item.cue });
+  const { load, targetAt } = dailyPrescription(data, { ex, item }, today);
+  return { ...ex, load, sets, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
+}
+
+// 開始時の配列は判定用に残す。極端な差でも一度の補正は3回・15秒まで。
+export function adjustRemainingTargets(ex, plannedTargets, firstSetValue, sameLoadUsed) {
+  const step = ex.type === 'time' ? 5 : 1;
+  const diff = firstSetValue - plannedTargets[0];
+  if (!sameLoadUsed || !isNumber(firstSetValue) || !isNumber(diff) || Math.abs(diff) < step * 2) return plannedTargets;
+  const delta = Math.sign(diff) * step * Math.min(3, Math.round(Math.abs(diff) / (2 * step)));
+  return plannedTargets.map((target, i) => i === 0 ? target :
+    Math.max(step, Math.min(step === 5 ? 600 : 200, target + delta)));
+}
+
+// 初回選定と入れ替えで同じ時間枠を使う。サーキットでも実施済みの枠を先に確保する。
+export function fitDailyPlan(items, variant, settings, completed = []) {
+  const minutes = settings.coach?.minutes ?? 30;
+  const budget = (variant === 'short' ? Math.min(10, minutes) : minutes) * 60;
+  let seconds = 0;
+  const counts = items.map(item => Math.min(item.sets,
+    completed.filter(set => set.exerciseId === item.exerciseId).length));
+  function cost(item, index) {
+    const target = item.targets[index];
+    return Math.max(60, item.type === 'time' ? target : target * 3) + (seconds ? settings.restSec : 0);
+  }
+  items.forEach((item, index) => {
+    for (let i = 0; i < counts[index]; i++) seconds += cost(item, i);
+  });
+  const exercises = items.flatMap((item, index) => {
+    let sets = counts[index];
+    while (sets < item.sets) {
+      const extra = cost(item, sets);
+      if (seconds + extra > budget) break;
+      seconds += extra;
+      sets++;
+    }
+    return sets ? [{ ...item, sets, targets: item.targets.slice(0, sets) }] : [];
+  });
+  return { exercises, estimatedMinutes: Math.ceil(seconds / 60) };
+}
+
+// 表示・記録開始・終了判定でこの結果を共有し、記録中に再計算しない。
+export function buildDailyPlan(data, remotePlan, today, options = {}) {
+  const variant = variants.includes(options.variant) ? options.variant : 'standard';
+  const exclusions = exerciseExclusions(data, today);
+  const avoidParts = cleanParts(options.avoidParts) ?? exclusions.avoidParts;
+  const jointExercises = cleanJointIds(options.jointExercises, new Set(data.exercises.map(ex => ex.id))) ?? exclusions.jointExercises;
+  const counts = weeklyPartSets(data, today, { weekStartsMonday: options.weekStartsMonday });
+  const phase = phaseProgress(remotePlan, today);
+  const active = phase?.status === 'active';
+  const plan = active ? remotePlan : provisionalPlan(data);
+  const status = active ? 'ready' : phase?.status ?? 'waiting';
+  const candidates = planCandidates(data, plan.exercises, { avoidParts, jointExercises }, counts, plan);
+  const standardParts = [...new Set(candidates.map(c => c.ex.part))].slice(0, 2);
+  let selected = candidates.filter(c => standardParts.includes(c.ex.part));
+  if (variant === 'alt') {
+    selected = candidates.filter(c => !standardParts.includes(c.ex.part));
+    if (!selected.length && active) {
+      selected = planCandidates(data, provisionalPlan(data).exercises,
+        { avoidParts: [...avoidParts, ...standardParts], jointExercises }, counts, plan);
+    }
+    const otherParts = [...new Set(selected.map(c => c.ex.part))].slice(0, 2);
+    selected = selected.filter(c => otherParts.includes(c.ex.part));
+  }
+  // 同じ部位の2種目目より、もう一方の部位の1種目目を先にする。
+  const chosenParts = [...new Set(selected.map(c => c.ex.part))];
+  const first = chosenParts.map(part => selected.find(c => c.ex.part === part));
+  selected = [...new Set([...first, ...selected])];
+  const short = variant === 'short';
+  if (short) selected = selected.slice(0, 2);
+
+  const items = selected.map(candidate => {
+    const { ex, item } = candidate;
+    const { load, targetAt } = dailyPrescription(data, candidate, today);
+    // 最短でも1セット1分。外部計画の巨大なセット数を配列に展開しない。
+    const sets = Math.min(item.sets, short ? 2 : data.settings.coach?.minutes ?? 30);
+    return { ...ex, sets, load, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
+  });
+  const { exercises, estimatedMinutes } = fitDailyPlan(items, variant, data.settings);
+  const parts = [...new Set(exercises.map(ex => ex.part))];
+  const facts = parts.map(part => `${part}が${counts[part] ?? 0}セット`).join('、');
+  const excluded = avoidParts.length ? `${avoidParts.join('・')}を除外しています。` : '';
+  const reason = excluded + (!parts.length ? '今日の条件に合う種目はありません。'
+    : parts.every(part => !counts[part])
+      ? `今週は${parts.join('・')}${parts.length > 1 ? 'ともに' : ''}未実施です。`
+      : `今週は${facts}です。`);
+  return {
+    planId: active ? plan.id : null, status, variant, light: false, avoidParts, jointExercises,
+    exercises, reason, estimatedMinutes
+  };
+}
+
+/** 実施開始時に確定した1セット目の目安と比較する。履歴のラインは再計算しない。 */
+export function plannedFirstSetResult(daily, set) {
+  const ex = daily.exercises.find(item => item.exerciseId === set.exerciseId);
+  if (!ex || !isNumber(value(ex, set))) return null;
+  return targetResult(ex, ex.load, ex.targets[0], set);
 }
 
 /** @param {string} s */
@@ -647,10 +1147,11 @@ export function lineHistory(data, exerciseId) {
     session.light === false && session.sets.some(set => set.exerciseId === exerciseId));
   const dates = [...new Set(sessions.map(session => session.date))].sort();
   return dates.flatMap(date => {
-    const l = line(data, exerciseId, date);
-    if (l.value === undefined) return [];
     const session = sessions.find(session => session.date === date);
-    return [{ date, value: l.value, load: load(data, ex, firstSet(data, ex, session)) }];
+    const planned = session.planned?.find(p => p.exerciseId === exerciseId);
+    const goal = planned?.target ?? line(data, exerciseId, date).value;
+    if (goal === undefined) return [];
+    return [{ date, value: goal, load: load(data, ex, planned ?? firstSet(data, ex, session)) }];
   });
 }
 
