@@ -1623,7 +1623,7 @@ test('weeklyPartSets uses calendar boundaries, skips future records and optional
 });
 
 test('resolvePlanExercise reuses existing ids and active names, keeps drafts stable until registration', () => {
-  const d = coachData();
+  const d = restedCoachData();
   const item = coachPlan().exercises[2];
   const resolved = resolvePlanExercise(d, item);
   assert.ok(resolved.isNew);
@@ -1635,15 +1635,73 @@ test('resolvePlanExercise reuses existing ids and active names, keeps drafts sta
   assert.equal(resolvePlanExercise(d, { exerciseId: 'unknown' }), null);
   d.exercises.at(-1).archived = true;
   assert.equal(resolvePlanExercise(d, item), null);
-  assert.ok(!buildDailyPlan(d, coachPlan(), today).exercises.some(e => e.name === resolved.name));
+  const { exercises } = buildDailyPlan(d, coachPlan(), today);
+  assert.ok(exercises.some(e => e.part === '背中' && e.exerciseId === 'row'));
+  assert.ok(!exercises.some(e => e.exerciseId === resolved.exerciseId || e.name === resolved.name));
   // 同名種目を本人が明示的に登録した場合は、その現役の ID を使える。
   d.exercises.push({ ...resolved.newExercise, archived: false, id: 'user-added' });
   assert.equal(resolvePlanExercise(d, item).exerciseId, 'user-added');
   assert.equal(resolvePlanExercise(d, { exerciseId: resolved.exerciseId }), null);
 });
 
+for (const planned of [true, false]) {
+  const mode = planned ? 'planned' : 'provisional';
+  function rankedParts(sessions) {
+    const d = coachData({ sessions });
+    d.settings.coach = { daysPerWeek: 2, priorityParts: ['背中', '肩'] };
+    const plan = planned ? coachPlan() : null;
+    if (plan) {
+      plan.phase.weeklySets.背中 = 6;
+      plan.exercises = d.exercises.map(ex => ({ exerciseId: ex.id, sets: 3 }));
+    }
+    return (day, options) => buildDailyPlan(d, plan, day, options).exercises.map(e => e.part);
+  }
+  const back = set({ exerciseId: 'row', reps: 10, bandId: 'k' });
+  const shoulder = set({ exerciseId: 'raise', reps: 10, kg: 2 });
+  const chest = set({ reps: 10 }), legs = set({ exerciseId: 'legs', reps: 10 });
+
+  test(`${mode} menus prefer 0% over priority parts at 3/6, even after a rest day`, () => {
+    const parts = rankedParts([ses('2026-10-19', [back, back, back, shoulder, shoulder, shoulder])]);
+    for (const day of [today, '2026-10-21']) {
+      assert.deepEqual(parts(day), ['胸', '脚']);
+      assert.deepEqual(parts(day, { variant: 'short' }), ['胸', '脚']);
+      assert.deepEqual(parts(day, { variant: 'alt' }), ['背中', '肩']);
+    }
+    assert.deepEqual(parts(today, { avoidParts: ['胸', '脚'] }), ['背中', '肩']);
+    assert.deepEqual(parts('2026-10-26'), ['背中', '肩']);
+  });
+
+  test(`${mode} menus count yesterday across weeks and rank recovery before ratio, after goal status`, () => {
+    const afterSunday = rankedParts([ses('2026-10-18', [back, shoulder], { light: true })]);
+    assert.deepEqual(afterSunday('2026-10-19'), ['胸', '脚']);
+
+    const parts = rankedParts([
+      ses('2026-10-19', [back, shoulder], { light: true }),
+      ses(today, [back, chest, chest, legs, legs, legs])
+    ]);
+    assert.deepEqual(parts(today), ['胸', '肩']);
+    assert.deepEqual(parts(today, { variant: 'alt' }), ['背中', '脚']);
+  });
+
+  test(`${mode} menus use priority on ties, then the oldest part date through today`, () => {
+    const parts = rankedParts([
+      ses('2026-10-16', [legs]), ses('2026-10-17', [chest]),
+      ses('2026-10-18', [back, shoulder]), ses('2026-10-21', [legs])
+    ]);
+    assert.deepEqual(parts(today), ['背中', '肩']);
+    assert.deepEqual(parts(today, { variant: 'alt' }), ['脚', '胸']);
+  });
+}
+
+// Keep the previous loads and targets while starting the week with all parts tied.
+function restedCoachData() {
+  const d = coachData();
+  d.sessions[0].date = '2026-10-17';
+  return d;
+}
+
 test('buildDailyPlan returns one stable prescription for display, training and evaluation', () => {
-  const d = coachData(), p = coachPlan();
+  const d = restedCoachData(), p = coachPlan();
   p.exercises.push(structuredClone(p.exercises[2]), p.exercises[0]);
   const before = structuredClone([d, p]);
   const daily = buildDailyPlan(d, p, today);
@@ -1652,7 +1710,7 @@ test('buildDailyPlan returns one stable prescription for display, training and e
   assert.equal(daily.status, 'ready');
   assert.equal(daily.planId, p.id);
   assert.equal(daily.variant, 'standard');
-  assert.match(daily.reason, /背中が3セット.*肩が0セットです。/);
+  assert.equal(daily.reason, '今週は背中・肩ともに未実施です。');
   assert.equal(daily.exercises.length, 3);
   assert.deepEqual(daily.exercises.map(e => e.name), ['ロー', 'レイズ', 'プルアパート']);
   assert.deepEqual(daily.exercises[0], {
@@ -1665,12 +1723,13 @@ test('buildDailyPlan returns one stable prescription for display, training and e
   assert.deepEqual(raise.load, { kg: 2, bandId: null });
   assert.equal(raise.targets[0], 14);
   assert.equal(daily.exercises.filter(e => e.isNew).length, 1);
-  assert.match(buildDailyPlan(d, p, today, { weekStartsMonday: false }).reason, /肩が1セット/);
+  const sundayStart = buildDailyPlan(d, p, today, { weekStartsMonday: false, avoidParts: ['胸', '脚'] });
+  assert.match(sundayStart.reason, /今週は背中が0セット、肩が1セットです。$/);
   assert.deepEqual(buildDailyPlan(d, p, today, { variant: 'alt' }).exercises.map(e => e.part), ['胸', '脚']);
 });
 
 test('short keeps normal load and first targets, budgets rests and time exercises, and counts toward line', () => {
-  const d = coachData(), p = coachPlan();
+  const d = restedCoachData(), p = coachPlan();
   const short = buildDailyPlan(d, p, today, { variant: 'short' });
   assert.equal(short.light, false);
   assert.ok(short.estimatedMinutes <= 10);
@@ -1724,12 +1783,14 @@ test('waiting, upcoming and ended plans use preferences and actual history witho
 
 test('weekly goals change choices and new loads never inherit previous targets', () => {
   const p = coachPlan(), d = coachData();
+  for (let i = 0; i < 2; i++) d.sessions[0].sets.push(set({ reps: 10 }), set({ exerciseId: 'legs', reps: 10 }));
   p.phase.weeklySets.背中 = 3;
   assert.deepEqual(buildDailyPlan(d, p, today).exercises.map(e => e.part), ['肩', '胸']);
   p.phase.weeklySets.背中 = 8;
   p.exercises[0].bandId = 'r';
   p.exercises[0].target = null;
-  assert.deepEqual(buildDailyPlan(d, p, today).exercises[0].targets, [10, 10, 10]);
+  const row = buildDailyPlan(d, p, today).exercises.find(e => e.exerciseId === 'row');
+  assert.deepEqual(row.targets, [10, 10, 10]);
   p.exercises[0].bandId = 'missing';
   assert.ok(buildDailyPlan(d, p, today).exercises.every(e => e.exerciseId !== 'row'));
 });
@@ -1922,9 +1983,11 @@ test('provisional weekly progress takes precedence over longer gaps and complete
       ses(today, [set({ exerciseId: 'legs', reps: 8 })])
     ]
   });
-  const parts = () => buildDailyPlan(d, null, today).exercises.map(e => e.part);
+  const parts = () => buildDailyPlan(d, null, '2026-10-22').exercises.map(e => e.part);
   assert.deepEqual(parts(), ['脚', '胸']);
   d.settings.coach = { priorityParts: ['胸'], daysPerWeek: 1 };
+  assert.deepEqual(parts(), ['脚', '胸']);
+  d.sessions[1].sets.push(set({ exerciseId: 'legs', reps: 8 }));
   assert.deepEqual(parts(), ['胸', '脚']);
   d.sessions[0].sets.push(set({ reps: 8 }));
   assert.deepEqual(parts(), ['脚', '胸']);
@@ -1981,7 +2044,7 @@ test('provisional fallback accounts for rest and time spent on the first part', 
 });
 
 test('only the provisional alt fallback limits each part to one move on an active plan', () => {
-  const d = coachData();
+  const d = restedCoachData();
   d.exercises.push(ex({ id: 'extra', name: '別種目' }), ex({ id: 'lunge', name: 'ランジ', part: '脚' }));
   d.sessions.push(ses('2026-10-10', [set({ exerciseId: 'lunge', reps: 10 })]));
   const p = coachPlan({ exercises: coachPlan().exercises.slice(0, 3) });
@@ -2015,7 +2078,7 @@ test('same-part ranking keeps the other part in place and swaps exclude duplicat
 });
 
 test('joint report survives unrelated feedback and replaces just one move using its own prescription', () => {
-  const d = coachData();
+  const d = restedCoachData();
   d.exercises.push(ex({ id: 'other', name: '代替', type: 'time', part: '背中' }));
   d.sessions[0].feedback = { jointExercises: ['row'] };
   d.sessions.push(ses(today, [], { feedback: { effort: 'easy', discomfort: [] } }),
@@ -2063,11 +2126,13 @@ test('H2: imported prescriptions drive history, feed and counts at the recorded 
 });
 
 test('H4: a renamed, joint-excluded coach exercise cannot come back under a suffix', () => {
-  const d = coachData(), p = coachPlan();
+  const d = restedCoachData(), p = coachPlan();
   const original = resolvePlanExercise(d, p.exercises[2]);
   d.exercises.push({ ...original.newExercise, name: '変更後' });
   d.sessions[0].feedback = { jointExercises: [original.exerciseId] };
-  assert.ok(!buildDailyPlan(d, p, today).exercises.some(e => e.name === original.name));
+  const { exercises } = buildDailyPlan(d, p, today);
+  assert.ok(exercises.some(e => e.part === '背中' && e.exerciseId === 'row'));
+  assert.ok(!exercises.some(e => e.exerciseId === original.exerciseId || e.name === original.name));
 });
 
 test('comparison uses month only within 21 to 45 days and selection explains the weekly gap once', () => {

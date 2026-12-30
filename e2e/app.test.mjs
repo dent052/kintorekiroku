@@ -29,7 +29,7 @@ before(async () => {
 after(async () => { await browser?.close(); server?.close(); });
 
 /** Fresh phone-sized page. `data` → kintore:data, `extra` → other localStorage keys. GitHub API is stubbed. */
-async function open({ data, extra = {}, github, timezoneId } = {}) {
+async function open({ data, extra = {}, github, timezoneId, now } = {}) {
   const context = await browser.newContext({ timezoneId, viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
   const api = { puts: [], fail: false, posts: null, remote: null };
   await context.route('https://api.github.com/**', route => {
@@ -67,6 +67,7 @@ async function open({ data, extra = {}, github, timezoneId } = {}) {
     if (github) localStorage.setItem('kintore:github', JSON.stringify(github));
     for (const [k, v] of Object.entries(extra)) localStorage.setItem(k, JSON.stringify(v));
   }, [data ?? null, extra, github ?? null]);
+  if (now) await page.clock.setFixedTime(now);
   await page.goto(base);
   return { page, api, errors, close: () => context.close() };
 }
@@ -3595,8 +3596,7 @@ test('tapping through a BREAK effect dismisses it without logging another set', 
   await close();
 });
 
-function coachPlan() {
-  const now = new Date();
+function coachPlan(now = new Date()) {
   const day = n => localDate(new Date(now.getFullYear(), now.getMonth(), now.getDate() + n));
   return {
     version: 1, id: 'week-2', generatedAt: now.toISOString(), reviewOn: day(6),
@@ -3613,8 +3613,54 @@ function coachPlan() {
   };
 }
 
+for (const planned of [true, false]) {
+  test(`${planned ? 'planned' : 'provisional'} menu rotates by recovery and progress, then priority`, async t => {
+    const now = new Date('2026-10-20T12:00:00');
+    const data = fixture(now), plan = coachPlan(now);
+    const [push, row] = data.exercises;
+    data.exercises = [push, row, { ...push, id: 'legs', name: 'スクワット', part: '脚', nextId: null },
+      { ...push, id: 'raise', name: 'サイドレイズ', part: '肩', type: 'weight', nextId: null }];
+    data.settings.coach = { daysPerWeek: 2, priorityParts: ['背中', '肩'] };
+    plan.phase.weeklySets = { 背中: 6, 肩: 6, 胸: 3, 脚: 3 };
+    plan.exercises = data.exercises.map(ex => ({ exerciseId: ex.id, sets: 3 }));
+    const sets = [{ exerciseId: 'e2', reps: 10, bandId: 'r' }, { exerciseId: 'raise', reps: 10, kg: 4 }];
+    data.sessions = [
+      { id: 'mon', date: '2026-10-19', light: false, note: '', sets: [...sets, ...sets, ...sets] },
+      { id: 'sun', date: '2026-10-25', light: true, note: '', sets }
+    ];
+    const { page, close, errors } = await open({ data, now, extra: planned ? { 'kintore:plan': plan } : {} });
+    t.after(close);
+    const ids = async () => {
+      const badges = page.locator('.see .k').filter({ hasText: '暫定メニュー' });
+      assert.deepEqual(await badges.allTextContents(), planned ? [] : ['計画未着 ・ 暫定メニュー']);
+      return page.locator('.prescription').evaluateAll(rows => rows.map(row => row.dataset.exerciseId));
+    };
+    assert.equal(await page.locator('.variants .on').textContent(), '標準');
+    assert.deepEqual(await ids(), ['e1', 'legs']);
+    const onDay = async date => {
+      await page.clock.setFixedTime(new Date(date + 'T12:00:00'));
+      await page.reload();
+      return ids();
+    };
+    assert.deepEqual(await onDay('2026-10-21'), ['e1', 'legs']); // 一日休んでも今週は 0% と 50%
+    assert.deepEqual(await onDay('2026-10-26'), ['e1', 'legs']); // 全部位 0% でも前日の軽めを考慮
+    await page.locator('.variants').getByText('別部位').click();
+    assert.deepEqual(await ids(), ['e2', 'raise']);
+    assert.deepEqual(await onDay('2026-10-27'), ['e2', 'raise']);
+    assert.equal(await page.locator('.variants .on').textContent(), '標準');
+    assert.deepEqual(errors, []);
+  });
+}
+
+// Keep the previous loads and comparisons while starting the week with all parts tied.
+function previousWeekFixture() {
+  const date = new Date();
+  date.setDate(date.getDate() - 7);
+  return fixture(date);
+}
+
 test('daily variants register a new exercise once, freeze the short prescription and apply optional reports', async () => {
-  const data = fixture();
+  const data = previousWeekFixture();
   const plan = coachPlan();
   const { page, api, errors, close } = await open({ data, extra: { 'kintore:plan': plan },
     github: { owner: 'me', repo: 'data', token: 't' } });
@@ -3822,6 +3868,7 @@ test('registration is transactional and the same new candidate is reused across 
 test('circuit and full-screen timers keep prescribed seconds and compare unchanged and lower first sets', async () => {
   const plan = coachPlan();
   plan.priority = ['体幹', '胸'];
+  plan.phase.weeklySets.体幹 = 8;
   plan.exercises = [
     { exerciseId: 'e3', sets: 1, target: 55, cue: '姿勢を保ちます。' },
     { exerciseId: 'e1', sets: 1, target: 18 }
@@ -4039,7 +4086,7 @@ test('H2: the plan breakthrough survives reopening history and its PNG card', as
 });
 
 test('H3: second-set band and weight changes restore pending inputs and hide adjustment', async t => {
-  const { page, close, errors } = await open({ data: fixture(), extra: { 'kintore:plan': coachPlan() } });
+  const { page, close, errors } = await open({ data: previousWeekFixture(), extra: { 'kintore:plan': coachPlan() } });
   t.after(close);
   page.setDefaultTimeout(5000);
   await page.setViewportSize({ width: 360, height: 640 });
@@ -4148,7 +4195,7 @@ test('H2: manual numeric lines also stay fixed if previous records are edited', 
 });
 
 test('form previews distinguish equipment, advance frames and keep the plan and current set intact', async t => {
-  const data = fixture();
+  const data = previousWeekFixture();
   data.exercises[1].name = 'シーテッドバンドローイング';
   const plan = coachPlan();
   const { page, errors, close } = await open({ data, extra: { 'kintore:plan': plan } });

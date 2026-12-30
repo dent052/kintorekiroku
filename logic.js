@@ -939,33 +939,46 @@ export function swapCandidates(data, exerciseId, options = {}) {
     .sort((a, b) => preferenceRank(a) - preferenceRank(b));
 }
 
-function partRank(part, counts, goal, priority) {
+function menuHistory(data, today, counts) {
+  const yesterday = dateOffset(today, -1);
+  const byId = new Map(data.exercises.map(ex => [ex.id, ex.part]));
+  const last = new Map(), lastPart = new Map(), workedYesterday = new Set();
+  for (const { date, sets } of data.sessions) {
+    if (date > today) continue;
+    for (const { exerciseId } of sets) {
+      const part = byId.get(exerciseId);
+      if (!part) continue;
+      if (date === yesterday) workedYesterday.add(part);
+      if (date > (last.get(exerciseId) ?? '')) last.set(exerciseId, date);
+      if (date > (lastPart.get(part) ?? '')) lastPart.set(part, date);
+    }
+  }
+  return { counts, last, lastPart, workedYesterday };
+}
+
+function partRank(part, { counts, workedYesterday, lastPart }, goal, priority) {
   const done = counts[part] ?? 0;
   const rank = priority.indexOf(part);
   return {
     reached: goal != null && done >= goal,
-    priority: rank < 0 ? Infinity : rank, ratio: goal ? done / goal : done
+    workedYesterday: workedYesterday.has(part),
+    ratio: goal ? done / goal : done,
+    priority: rank < 0 ? Infinity : rank,
+    last: lastPart.get(part) ?? ''
   };
 }
 
 function compareParts(a, b) {
-  return a.reached - b.reached || a.priority - b.priority || a.ratio - b.ratio;
+  return a.reached - b.reached || a.workedYesterday - b.workedYesterday ||
+    a.ratio - b.ratio || a.priority - b.priority || a.last.localeCompare(b.last);
 }
 
-function provisionalGroups(data, today, exclusions, counts, plan) {
+function provisionalGroups(data, exclusions, history, plan) {
   const { daysPerWeek = 3, priorityParts = [] } = data.settings.coach ?? {};
-  const last = new Map(), lastPart = new Map();
-  for (const { date, sets } of data.sessions) {
-    if (date > today) continue;
-    for (const { exerciseId } of sets) {
-      if (date > (last.get(exerciseId) ?? '')) last.set(exerciseId, date);
-    }
-  }
+  const { last } = history;
 
   const groups = new Map(), advanced = new Set();
   for (const ex of data.exercises) {
-    const date = last.get(ex.id) ?? '';
-    if (date > (lastPart.get(ex.part) ?? '')) lastPart.set(ex.part, date);
     if (!ex.archived && ex.nextId && ex.nextId !== ex.id) advanced.add(ex.nextId);
     if (!availableExercise(ex, exclusions) || (ex.type === 'band' && !data.bands.length)) continue;
     if (!groups.has(ex.part)) groups.set(ex.part, []);
@@ -982,10 +995,9 @@ function provisionalGroups(data, today, exclusions, counts, plan) {
   for (const [part, moves] of groups) {
     const goal = plan ? plan.phase.weeklySets[part] : 3 * (priorityParts.includes(part) ? daysPerWeek : 1);
     if (goal === 0) continue;
-    ranked.push({ ...partRank(part, counts, goal, plan?.priority ?? priorityParts),
-      last: lastPart.get(part) ?? '', moves: moves.sort(compareMoves) });
+    ranked.push({ ...partRank(part, history, goal, plan?.priority ?? priorityParts), moves: moves.sort(compareMoves) });
   }
-  ranked.sort((a, b) => compareParts(a, b) || a.last.localeCompare(b.last));
+  ranked.sort(compareParts);
   // 双方に同じ名前しかない場合だけ、順位の低い部位を候補枠から外す。
   const singleNames = new Set();
   return ranked.map(g => g.moves).filter(moves => {
@@ -997,7 +1009,7 @@ function provisionalGroups(data, today, exclusions, counts, plan) {
   });
 }
 
-function planCandidates(data, plan, exclusions, counts) {
+function planCandidates(data, plan, exclusions, history) {
   const byId = new Map(data.exercises.map(ex => [ex.id, ex]));
   const ids = new Set(), names = new Set();
   const candidates = [];
@@ -1010,7 +1022,7 @@ function planCandidates(data, plan, exclusions, counts) {
     if (goal === 0) continue;
     ids.add(ex.exerciseId);
     names.add(ex.name.trim());
-    const slot = { ex, item, ...partRank(ex.part, counts, goal, plan.priority) };
+    const slot = { ex, item, ...partRank(ex.part, history, goal, plan.priority) };
     if (!slots.has(ex.part)) slots.set(ex.part, []);
     slots.get(ex.part).push(slot);
     candidates.push(slot);
@@ -1130,16 +1142,17 @@ function fitProvisional(data, [first = [], second = []], today, variant) {
 }
 
 function fitMenu(data, plan, today, variant, exclusions, counts) {
+  const history = menuHistory(data, today, counts);
   if (!plan) {
-    const groups = provisionalGroups(data, today, exclusions, counts);
+    const groups = provisionalGroups(data, exclusions, history);
     return fitProvisional(data, variant === 'alt' ? groups.slice(2, 4) : groups.slice(0, 2), today, variant);
   }
-  const candidates = planCandidates(data, plan, exclusions, counts);
+  const candidates = planCandidates(data, plan, exclusions, history);
   const parts = [...new Set(candidates.map(c => c.ex.part))];
   const chosenParts = variant === 'alt' ? parts.slice(2, 4) : parts.slice(0, 2);
   if (variant === 'alt' && !chosenParts.length) {
     const excluded = { ...exclusions, avoidParts: [...exclusions.avoidParts, ...parts] };
-    const groups = provisionalGroups(data, today, excluded, counts, plan);
+    const groups = provisionalGroups(data, excluded, history, plan);
     return fitProvisional(data, groups.slice(0, 2), today, variant);
   }
   // 同じ部位の2種目目より、もう一方の部位の1種目目を先にする。
