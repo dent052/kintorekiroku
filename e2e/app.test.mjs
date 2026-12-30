@@ -3613,6 +3613,36 @@ function coachPlan(now = new Date()) {
   };
 }
 
+test('onePerPart starts the displayed pair and rotates to an unregistered move the next day', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const data = fixture(now), plan = coachPlan(now);
+  data.sessions = [];
+  plan.onePerPart = true;
+  plan.exercises = [plan.exercises[0], {
+    newExercise: { id: 'pull', name: 'プルアパート', part: '背中', type: 'band' },
+    bandId: 'y', sets: 3, target: 12
+  }, plan.exercises[2]];
+  const { page, errors, close } = await open({ data, now, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  const start = async ids => {
+    assert.deepEqual(await page.locator('.prescription').evaluateAll(rows => rows.map(row => row.dataset.exerciseId)), ids);
+    assert.match(await page.locator('.menu-caption').textContent(), /6セット/);
+    assert.equal((await stored(page)).exercises.some(ex => ex.id === 'pull'), false);
+    await press(page, '始める').click();
+    const daily = await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:training')).training.daily);
+    assert.deepEqual(daily.exercises.map(ex => ex.exerciseId), ids);
+  };
+  await start(['e2', 'e1']);
+  await complete(page);
+  await finishTraining(page);
+  assert.equal((await stored(page)).sessions[0].sets[0].exerciseId, 'e2');
+  await page.clock.setFixedTime(new Date('2026-10-21T12:00:00'));
+  await page.reload();
+  await start(['e1', 'pull']);
+  assert.equal((await stored(page)).exercises.filter(ex => ex.id === 'pull').length, 1);
+  assert.deepEqual(errors, []);
+});
+
 for (const planned of [true, false]) {
   test(`${planned ? 'planned' : 'provisional'} menu rotates by recovery and progress, then priority`, async t => {
     const now = new Date('2026-10-20T12:00:00');

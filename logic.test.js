@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parsePlan, resolvePlanExercise, buildDailyPlan, weeklyPartSets, phaseProgress, COACH_PRINCIPLES,
-  exerciseProgressComparison, latestLoadTransfer, unrepliedCoachItems, plannedFirstSetResult, swapCandidates, adjustRemainingTargets,
+  exerciseProgressComparison, latestLoadTransfer, unrepliedCoachItems, plannedFirstSetResult, swapCandidates, replacementPrescription, adjustRemainingTargets,
   compareSets, localDate, value, load, recent, top, firstSet, history, line, lineResult, lineText, prefill, rows,
   prKind, isStageUp, sessionEvents, totals,
   weekStart, weekStats, calendar, totalDays, feed, mergeFeed, bodyAvg7, consultText,
@@ -1598,6 +1598,16 @@ test('parsePlan validates the entire prescription and preserves nullable fields'
   ]) assert.equal(parsePlan(JSON.stringify(coachPlan(bad))), null, JSON.stringify(bad));
 });
 
+test('parsePlan accepts only booleans or omission for onePerPart', () => {
+  for (const options of [{}, { onePerPart: true }, { onePerPart: false }]) {
+    const plan = coachPlan(options);
+    assert.deepEqual(parsePlan(JSON.stringify(plan)), plan);
+  }
+  for (const onePerPart of [null, 'true', 'false', 0, 1, [], {}]) {
+    assert.equal(parsePlan(JSON.stringify(coachPlan({ onePerPart }))), null);
+  }
+});
+
 test('phaseProgress handles start, partial weeks, year boundaries and end without a fictitious week', () => {
   const p = { phase: { start: '2026-11-23', end: '2027-01-03' } };
   assert.deepEqual(phaseProgress(p, '2026-12-26'), {
@@ -2041,6 +2051,176 @@ test('provisional fallback accounts for rest and time spent on the first part', 
   const daily = buildDailyPlan(d, null, today);
   assert.deepEqual(daily.exercises.map(e => [e.exerciseId, e.sets]), [['e1', 3], ['situp', 1]]);
   assert.equal(daily.estimatedMinutes, 9);
+});
+
+test('onePerPart rotates A → B → A by actual records including a newly registered B', () => {
+  const d = coachData({ sessions: [] });
+  const p = coachPlan({ onePerPart: true, exercises: coachPlan().exercises.slice(0, 3) });
+  const back = day => {
+    const { exercises } = buildDailyPlan(d, p, day);
+    assert.deepEqual(exercises.map(e => e.part).sort(), ['肩', '背中']);
+    return exercises.find(e => e.part === '背中');
+  };
+  assert.equal(back(today).exerciseId, 'row');
+  d.sessions.push(ses(today, [set({ exerciseId: 'row', reps: 13, bandId: 'k' })]));
+  const b = back('2026-10-21');
+  assert.equal(b.name, 'プルアパート');
+  assert.equal(b.isNew, true);
+  assert.deepEqual(b.targets, [12, 12]);
+  d.exercises.push(b.newExercise);
+  d.sessions.push(ses('2026-10-21', [set({ exerciseId: b.exerciseId, reps: 12, bandId: 'y' })]));
+  assert.equal(back(today).exerciseId, b.exerciseId); // Future records do not count.
+  assert.equal(back('2026-10-22').exerciseId, 'row');
+});
+
+test('onePerPart limits standard, short and alt only when enabled', () => {
+  const d = coachData({ sessions: [] });
+  d.exercises.push(ex({ id: 'fly', name: 'フライ' }));
+  const p = coachPlan({ onePerPart: true });
+  p.exercises.push({ exerciseId: 'fly', sets: 3 });
+  const moves = variant => buildDailyPlan(d, p, today, { variant }).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves('standard'), ['row', 'raise']);
+  assert.deepEqual(moves('alt'), ['e1', 'legs']);
+  const push = p.exercises.find(item => item.exerciseId === 'e1');
+  push.target = 601;
+  assert.deepEqual(moves('alt'), ['fly', 'legs']);
+  delete push.target;
+  p.exercises = p.exercises.filter(item => ['e1', 'fly'].includes(item.exerciseId));
+  assert.deepEqual(moves('short'), ['e1']);
+  for (const variant of ['standard', 'short']) {
+    delete p.onePerPart;
+    assert.deepEqual(moves(variant), ['e1', 'fly']);
+    p.onePerPart = false;
+    assert.deepEqual(moves(variant), ['e1', 'fly']);
+  }
+});
+
+test('onePerPart tries the next move only if no set fits, including rest and the short cap', () => {
+  const d = coachData({ sessions: [] });
+  const p = coachPlan({ onePerPart: true, exercises: [
+    { exerciseId: 'row', sets: 2, target: 13 },
+    { newExercise: { name: 'ホールド', part: '肩', type: 'time' }, sets: 2, target: 301 },
+    { exerciseId: 'raise', sets: 3, target: 14 }
+  ] });
+  const moves = variant => buildDailyPlan(d, p, today, { variant }).exercises.map(e => [e.name, e.sets]);
+  d.settings.coach = { minutes: 10 };
+  assert.deepEqual(moves('standard'), [['ロー', 2], ['レイズ', 2]]);
+  d.settings.coach.minutes = 30;
+  assert.deepEqual(moves('short'), [['ロー', 2], ['レイズ', 2]]);
+  p.exercises[1].target = 300;
+  assert.deepEqual(moves('short'), [['ロー', 2], ['ホールド', 1]]);
+  p.exercises.shift();
+  p.exercises[0].target = 601;
+  assert.deepEqual(moves('short'), [['レイズ', 2]]);
+});
+
+test('onePerPart breaks date ties by preference and uses a registered swap only after exclusions', () => {
+  const d = data({ exercises: [
+    ex({ preference: 'less' }), ex({ id: 'fly', name: 'フライ' }),
+    ex({ id: 'press', name: 'プレス', preference: 'prefer' }),
+    ex({ id: 'swap', name: '代替', type: 'time' })
+  ] });
+  const p = coachPlan({ onePerPart: true, exercises: d.exercises.slice(0, 3)
+    .map(e => ({ exerciseId: e.id, sets: 2, target: 15 })) });
+  const moves = options => buildDailyPlan(d, p, today, options).exercises.map(e => [e.exerciseId, e.targets]);
+  assert.deepEqual(moves(), [['press', [15, 15]]]);
+  d.sessions.push(ses(today, [set({ exerciseId: 'press', reps: 15 })]));
+  assert.deepEqual(moves(), [['fly', [15, 15]]]);
+  d.exercises[1].preference = 'avoid';
+  assert.deepEqual(moves(), [['e1', [15, 15]]]);
+  d.sessions[0].sets.push(set({ exerciseId: 'e1', reps: 15 }));
+  assert.deepEqual(moves(), [['press', [15, 15]]]);
+  d.exercises[0].archived = true;
+  assert.deepEqual(moves({ jointExercises: ['press'] }), [['swap', [30, 30]]]);
+  assert.deepEqual(moves({ avoidParts: ['胸'] }), []);
+});
+
+test('onePerPart replaces even a lone archived exercise or an unavailable band prescription', () => {
+  const d = data({ exercises: [ex(), ex({ id: 'old', name: '旧種目', archived: true }),
+    ex({ id: 'band', name: 'バンド', type: 'band' })] });
+  const moves = item => buildDailyPlan(d, coachPlan({ onePerPart: true, exercises: [{ ...item, sets: 2 }] }),
+    today).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves({ exerciseId: 'old' }), ['e1']);
+  assert.deepEqual(moves({ exerciseId: 'band' }), ['e1']);
+  d.bands = bands;
+  assert.deepEqual(moves({ exerciseId: 'band', bandId: 'missing' }), ['e1']);
+});
+
+test('onePerPart tries all registered swaps in rotation order when a single plan slot is blocked', () => {
+  const d = data({
+    exercises: [ex({ archived: true }), ex({ id: 'hold', name: 'ホールド', type: 'time' }),
+      ex({ id: 'press', name: 'プレス' })],
+    sessions: [ses('2026-10-15', [set({ exerciseId: 'hold', sec: 295 })]),
+      ses('2026-10-18', [set({ exerciseId: 'press', reps: 8 })])]
+  });
+  d.settings.coach = { minutes: 5 };
+  const p = coachPlan({ onePerPart: true, exercises: [{ exerciseId: 'e1', sets: 2 }] });
+  const moves = () => buildDailyPlan(d, p, today).exercises.map(e => [e.exerciseId, e.targets]);
+  assert.deepEqual(moves(), [['hold', [300]]]);
+  d.sessions[0].sets[0].sec = 300; // 305 seconds no longer fit.
+  assert.deepEqual(moves(), [['press', [9, 9]]]);
+  d.sessions[0].sets[0].sec = 295;
+  d.exercises[2].preference = 'prefer';
+  assert.deepEqual(moves(), [['hold', [300]]]);
+});
+
+test('onePerPart keeps a second registered swap when the first duplicates another part’s name', () => {
+  const d = data({ exercises: [ex({ name: 'プレス' }),
+    ex({ id: 'old', part: '肩', name: '旧', archived: true }),
+    ex({ id: 'press', part: '肩', name: 'プレス' }), ex({ id: 'raise', part: '肩', name: 'レイズ' })] });
+  const p = coachPlan({ onePerPart: true, priority: ['胸', '肩'],
+    exercises: [{ exerciseId: 'e1', sets: 2 }, { exerciseId: 'old', sets: 2 }] });
+  assert.deepEqual(buildDailyPlan(d, p, today).exercises.map(e => e.exerciseId), ['e1', 'raise']);
+});
+
+test('onePerPart provisional alt rotates only practiced moves, oldest first', () => {
+  const d = data({
+    exercises: [ex(), ex({ id: 'squat', part: '脚', name: 'スクワット' }),
+      ex({ id: 'lunge', part: '脚', name: 'ランジ' })],
+    sessions: [ses('2026-10-15', [set({ exerciseId: 'squat', reps: 10 })]),
+      ses('2026-10-18', [set({ exerciseId: 'lunge', reps: 8 })])]
+  });
+  const p = coachPlan({ exercises: [{ exerciseId: 'e1', sets: 2 }] });
+  const moves = () => buildDailyPlan(d, p, today, { variant: 'alt' }).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves(), ['lunge']);
+  p.onePerPart = false;
+  assert.deepEqual(moves(), ['lunge']);
+  p.onePerPart = true;
+  assert.deepEqual(moves(), ['squat']);
+  d.sessions.push(ses(today, [set({ exerciseId: 'squat', reps: 11 })]));
+  assert.deepEqual(moves(), ['lunge']);
+});
+
+test('onePerPart provisional alt never substitutes an untried progression for a practiced move', () => {
+  const d = data({
+    exercises: [ex(), ex({ id: 'advanced', name: '上位', part: '脚', preference: 'prefer' }),
+      ex({ id: 'base', name: '基本', part: '脚', nextId: 'advanced', type: 'time' })],
+    sessions: [ses('2026-10-18', [set({ exerciseId: 'base', sec: 30 })])]
+  });
+  d.settings.coach = { minutes: 5 };
+  const p = coachPlan({ onePerPart: true, exercises: [{ exerciseId: 'e1', sets: 2 }] });
+  const moves = () => buildDailyPlan(d, p, today, { variant: 'alt' }).exercises.map(e => e.exerciseId);
+  assert.deepEqual(moves(), ['base']);
+  d.sessions[0].sets[0].sec = 305;
+  assert.deepEqual(moves(), []);
+});
+
+test('manual swaps ignore a missing plan band and its target, using registered history or the default', () => {
+  const d = coachData();
+  const p = coachPlan({ onePerPart: true, exercises: [
+    { exerciseId: 'row', sets: 2, bandId: 'missing', target: 19 }, coachPlan().exercises[2]
+  ] });
+  const swap = () => {
+    const { load, targets } = replacementPrescription(d, 'row', 2, today, p);
+    return [load.bandId, targets];
+  };
+  assert.deepEqual(swap(), ['k', [13, 11]]);
+  d.sessions[0].sets.forEach(s => { s.bandId = 'removed'; });
+  assert.deepEqual(swap(), ['y', [10, 10]]);
+  d.sessions.push(ses('2026-10-15', [set({ exerciseId: 'row', bandId: 'r', reps: 7 })]));
+  assert.deepEqual(swap(), ['r', [8, 8]]);
+  p.exercises[0].bandId = 'y';
+  assert.deepEqual(swap(), ['y', [19, 19]]);
 });
 
 test('only the provisional alt fallback limits each part to one move on an active plan', () => {

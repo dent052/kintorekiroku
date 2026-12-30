@@ -715,6 +715,7 @@ export function parsePlan(text) {
   }
   if (!isObject(plan) || plan.version !== 1 || !nonBlank(plan.id) ||
       !nonBlank(plan.generatedAt) ||
+      (plan.onePerPart !== undefined && typeof plan.onePerPart !== 'boolean') ||
       (plan.basedOnUpdatedAt !== undefined && !isText(plan.basedOnUpdatedAt)) ||
       (plan.reviewOn !== undefined && !validDay(plan.reviewOn))) return null;
   const { phase, priority, exercises, review } = plan;
@@ -873,7 +874,7 @@ export function latestLoadTransfer(data, exerciseId, today) {
   };
 }
 
-export function resolvePlanExercise(data, item) {
+export function resolvePlanExercise(data, item, { includeArchived = false } = {}) {
   const draft = item.newExercise;
   const id = item.exerciseId ?? draft?.id;
   const draftName = draft?.name.trim();
@@ -883,7 +884,7 @@ export function resolvePlanExercise(data, item) {
   const existing = data.exercises.find(e => e.id === id) ??
     (draft && (data.exercises.find(e => !e.archived && e.name.trim() === draftName) ??
       data.exercises.find(e => e.id === generated || e.name.trim() === draftName)));
-  if (existing?.archived || (!existing && !draft)) return null;
+  if ((!includeArchived && existing?.archived) || (!existing && !draft)) return null;
   const name = existing?.name ?? draftName;
   const exerciseId = existing?.id ?? id ?? generated;
   const { part, type } = existing ?? draft;
@@ -973,6 +974,12 @@ function compareParts(a, b) {
     a.ratio - b.ratio || a.priority - b.priority || a.last.localeCompare(b.last);
 }
 
+// 計画外では実績ありの古い順を優先。同日・未実施同士は相性順にする。
+function compareRegisteredMoves(a, b, last) {
+  const aDate = last.get(a.id) ?? '', bDate = last.get(b.id) ?? '';
+  return Boolean(bDate) - Boolean(aDate) || aDate.localeCompare(bDate) || preferenceRank(a) - preferenceRank(b);
+}
+
 function provisionalGroups(data, exclusions, history, plan) {
   const { daysPerWeek = 3, priorityParts = [] } = data.settings.coach ?? {};
   const { last } = history;
@@ -995,7 +1002,12 @@ function provisionalGroups(data, exclusions, history, plan) {
   for (const [part, moves] of groups) {
     const goal = plan ? plan.phase.weeklySets[part] : 3 * (priorityParts.includes(part) ? daysPerWeek : 1);
     if (goal === 0) continue;
-    ranked.push({ ...partRank(part, history, goal, plan?.priority ?? priorityParts), moves: moves.sort(compareMoves) });
+    // 計画外の別メニューでは、実績のある部位に未実施の上位種目を自動で出さない。
+    const rotate = plan?.onePerPart === true && history.lastPart.has(part);
+    const eligible = rotate ? moves.filter(ex => last.has(ex.id)) : moves;
+    if (!eligible.length) continue;
+    eligible.sort(rotate ? (a, b) => compareRegisteredMoves(a, b, last) : compareMoves);
+    ranked.push({ ...partRank(part, history, goal, plan?.priority ?? priorityParts), moves: eligible });
   }
   ranked.sort(compareParts);
   // 双方に同じ名前しかない場合だけ、順位の低い部位を候補枠から外す。
@@ -1009,46 +1021,73 @@ function provisionalGroups(data, exclusions, history, plan) {
   });
 }
 
+function missingPlanBand(data, ex, item) {
+  return ex.type === 'band' && item.bandId != null && !data.bands.some(b => b.id === item.bandId);
+}
+
 function planCandidates(data, plan, exclusions, history) {
+  const rotate = plan.onePerPart === true;
   const byId = new Map(data.exercises.map(ex => [ex.id, ex]));
   const ids = new Set(), names = new Set();
   const candidates = [];
   const slots = new Map();
   for (const item of plan.exercises) {
-    const ex = resolvePlanExercise(data, item);
+    // ローテーションでは使えない種目も部位の代替候補を探すために残す。
+    const ex = resolvePlanExercise(data, item, { includeArchived: rotate });
     if (!ex || exclusions.avoidParts.includes(ex.part) || ids.has(ex.exerciseId) || names.has(ex.name.trim())) continue;
-    if (ex.type === 'band' && item.bandId != null && !data.bands.some(b => b.id === item.bandId)) continue;
+    const missingBand = missingPlanBand(data, ex, item) || (rotate && ex.type === 'band' && !data.bands.length);
+    if (missingBand && !rotate) continue;
     const goal = plan.phase.weeklySets[ex.part];
     if (goal === 0) continue;
-    ids.add(ex.exerciseId);
-    names.add(ex.name.trim());
-    const slot = { ex, item, ...partRank(ex.part, history, goal, plan.priority) };
+    if (!missingBand && !byId.get(ex.exerciseId)?.archived) {
+      ids.add(ex.exerciseId);
+      names.add(ex.name.trim());
+    }
+    const slot = { ex, item, missingBand, ...partRank(ex.part, history, goal, plan.priority) };
     if (!slots.has(ex.part)) slots.set(ex.part, []);
     slots.get(ex.part).push(slot);
     candidates.push(slot);
   }
-  // 部位間の順番を保ち、その部位の先頭の枠から相性順に詰める。
+  // 部位間の順番を保ち、ローテーションでは未実施・最終実施日が古い順、同日なら相性順に詰める。
   for (const group of slots.values()) {
-    const eligible = group.filter(({ ex }) => ex.isNew || availableExercise(byId.get(ex.exerciseId), exclusions));
+    const eligible = group.filter(({ ex, missingBand }) => !missingBand &&
+      (ex.isNew || availableExercise(byId.get(ex.exerciseId), exclusions)));
     const rank = c => preferenceRank(byId.get(c.ex.exerciseId));
-    eligible.sort((a, b) => rank(a) - rank(b));
+    const last = c => history.last.get(c.ex.exerciseId) ?? '';
+    eligible.sort((a, b) => (rotate && last(a).localeCompare(last(b))) || rank(a) - rank(b));
     if (!eligible.length) {
       // 計画内に代わりがなければ登録種目で補う。負荷・目安は引き継がない。
-      const [other] = swapCandidates(data, group[0].ex.exerciseId, exclusions);
-      if (other) {
+      const options = rotate
+        ? { ...exclusions, source: group[0].ex, excludeIds: group.map(c => c.ex.exerciseId) }
+        : exclusions;
+      const swaps = swapCandidates(data, group[0].ex.exerciseId, options);
+      if (rotate) swaps.sort((a, b) => compareRegisteredMoves(a, b, history.last));
+      for (const other of rotate ? swaps : swaps.slice(0, 1)) {
         const item = { exerciseId: other.id, sets: group[0].item.sets };
         eligible.push({ ex: resolvePlanExercise(data, item), item });
       }
     }
     const ordered = eligible.map(({ ex, item }) => ({ ex, item }));
     group.forEach((slot, i) => Object.assign(slot, ordered[i] ?? { ex: null }));
+    // 計画の枠を超える代替候補も時間・同名の判定まで残す。
+    for (const extra of ordered.slice(group.length)) candidates.push({ ...group[0], ...extra });
   }
   return candidates.filter(c => c.ex).sort(compareParts);
 }
 
 function dailyPrescription(data, { ex, item }, today) {
   const id = ex.exerciseId;
-  const last = ex.isNew ? null : recent(data, id, today, 1)[0];
+  let last = ex.isNew ? null : recent(data, id, today, 1)[0];
+  if (ex.type === 'band' && last) {
+    const registered = new Set(data.bands.map(b => b.id));
+    const usable = session => registered.has(session.sets.find(s => s.exerciseId === id)?.bandId);
+    if (!usable(last)) {
+      // 削除済みバンドの記録は負荷にも目安の計算にも使わない。
+      const sessions = recent(data, id, today, Infinity).filter(usable);
+      data = { ...data, sessions };
+      last = sessions[0];
+    }
+  }
   const previous = last?.sets.filter(s => s.exerciseId === id) ?? [];
   const initial = previous[0] ?? {};
   const load = loadOf(ex, {
@@ -1067,7 +1106,10 @@ function dailyPrescription(data, { ex, item }, today) {
 }
 
 export function replacementPrescription(data, exerciseId, sets, today, plan) {
-  const item = plan?.exercises.find(item => resolvePlanExercise(data, item)?.exerciseId === exerciseId) ?? {};
+  const item = plan?.exercises.find(item => {
+    const ex = resolvePlanExercise(data, item);
+    return ex?.exerciseId === exerciseId && !missingPlanBand(data, ex, item);
+  }) ?? {};
   const ex = resolvePlanExercise(data, { exerciseId, cue: item.cue });
   const { load, targetAt } = dailyPrescription(data, { ex, item }, today);
   return { ...ex, load, sets, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
@@ -1118,17 +1160,25 @@ function dailyItem(data, candidate, today, variant) {
   return { ...ex, sets, load, targets: Array.from({ length: sets }, (_, i) => targetAt(i)) };
 }
 
-function fitProvisional(data, [first = [], second = []], today, variant) {
-  function prescribe(move) {
+function fitProvisional(data, groups, today, variant) {
+  return fitOnePerPart(data, groups, variant, move => {
     const item = { exerciseId: move.id, sets: 3 };
     return dailyItem(data, { ex: resolvePlanExercise(data, item), item }, today, variant);
-  }
+  });
+}
+
+function fitOnePerPart(data, [first = [], second = []], variant, prescribe) {
   // 先の部位のセットと休憩を含め、1セットでも入った時点でその部位を確定する。
+  let duplicate;
   function firstFit(moves, before = [], after = []) {
     const usedName = (before[0] ?? after[0])?.name.trim();
     for (const move of moves) {
-      if (move.name.trim() === usedName) continue;
-      const items = [...before, prescribe(move), ...after];
+      const item = prescribe(move);
+      if (item.name.trim() === usedName) {
+        duplicate ??= item;
+        continue;
+      }
+      const items = [...before, item, ...after];
       const result = fitDailyPlan(items, variant, data.settings);
       if (result.exercises.length === items.length) return result;
     }
@@ -1137,8 +1187,7 @@ function fitProvisional(data, [first = [], second = []], today, variant) {
   const both = firstFit(second, one.exercises);
   if (both) return both;
   // 後の部位が同名種目しか使えない場合、先の部位を替えて両方入るときだけ採用する。
-  const duplicate = second.find(move => move.name.trim() === one.exercises[0]?.name.trim());
-  return duplicate ? firstFit(first, [], [prescribe(duplicate)]) ?? one : one;
+  return duplicate ? firstFit(first, [], [duplicate]) ?? one : one;
 }
 
 function fitMenu(data, plan, today, variant, exclusions, counts) {
@@ -1154,6 +1203,10 @@ function fitMenu(data, plan, today, variant, exclusions, counts) {
     const excluded = { ...exclusions, avoidParts: [...exclusions.avoidParts, ...parts] };
     const groups = provisionalGroups(data, excluded, history, plan);
     return fitProvisional(data, groups.slice(0, 2), today, variant);
+  }
+  if (plan.onePerPart === true) {
+    const groups = chosenParts.map(part => candidates.filter(c => c.ex.part === part));
+    return fitOnePerPart(data, groups, variant, candidate => dailyItem(data, candidate, today, variant));
   }
   // 同じ部位の2種目目より、もう一方の部位の1種目目を先にする。
   const selected = candidates.filter(c => chosenParts.includes(c.ex.part));
