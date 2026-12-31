@@ -29,8 +29,28 @@ test('library exercises and home variants have matching local form assets', () =
     for (const url of assets) assert.ok(existsSync(new URL(url, import.meta.url)), url);
   }
   assert.equal(formGuide({ name: '知らない腕立て伏せ' }), null);
-  assert.equal(formGuide({ name: 'ショルダープレス', type: 'band' }), null);
+  assert.equal(formGuide({ name: 'サイドレイズ', type: 'band' }), null);
   assert.equal(formGuide({}), null);
+});
+
+test('band and wide knee push-up aliases resolve to the correct frames and instructions', () => {
+  const cases = [
+    ['band', 'band-pull-apart', ['バンドプルアパート', 'チューブプルアパート', 'プルアパート'],
+      ['胸の高さで両手を前に伸ばしてバンドを持つ', '肩甲骨を寄せながら左右に引き開く']],
+    ['band', 'band-overhead-press', ['バンドオーバーヘッドプレス', 'チューブオーバーヘッドプレス',
+      'バンドショルダープレス', 'チューブショルダープレス', 'オーバーヘッドプレス', 'ショルダープレス'],
+      ['両足でバンドを踏み、両手を肩の高さに構える', '腰を反らさず頭上へ押し上げる']],
+    ['reps', 'knee-push-up', ['ワイド膝つき腕立て伏せ', 'ワイド膝付き腕立て伏せ', 'ワイド膝つき腕立て',
+      'ワイド膝付き腕立て', 'ワイド膝つきプッシュアップ', 'ワイド膝付きプッシュアップ'],
+      ['膝をつき、肩幅より広めに手を開く', '胸を広げながら下ろし、床を押して戻る']]
+  ];
+  for (const [type, id, names, steps] of cases) {
+    for (const name of names) {
+      const guide = formGuide({ name, type });
+      assert.deepEqual(guide.images, ['./forms/' + id + '/start.webp', './forms/' + id + '/end.webp'], name);
+      assert.deepEqual(guide.steps, steps, name);
+    }
+  }
 });
 
 // app.js の保存・同期・復元を node --test で確かめる足場。
