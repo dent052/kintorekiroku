@@ -10,7 +10,7 @@ import {
   coachTimeline, unreadPosts, coachTimeLabel, coachWaitingNote, unrepliedCoachItems,
   exerciseExclusions, availableExercise, swapCandidates, replacementPrescription, adjustRemainingTargets, sameLoad,
   parsePlan, buildDailyPlan, fitDailyPlan, recordedTarget, plannedFirstSetResult, resolvePlanExercise, weeklyPartSets,
-  phaseProgress, exerciseProgressComparison, latestLoadTransfer, COACH_PRINCIPLES,
+  phaseProgress, exerciseProgressComparison, latestLoadTransfer, COACH_PRINCIPLES, sessionCoaching,
   recordDelta, loadUpPoints, monthCalendar, moveBand, removeBand, carryLoad
 } from './logic.js';
 
@@ -720,16 +720,18 @@ function transferText(ex, transfer) {
 function coachPrinciples() {
   const { sheet, content } = homeSheet('指導の根拠');
   sheet.classList.add('coach-sheet');
-  content.append(element('h3', '研究で確認されたこと'));
-  for (const source of COACH_PRINCIPLES.research) {
-    const link = element('a', source.title);
-    link.href = source.url;
-    link.target = '_blank';
-    link.rel = 'noopener noreferrer';
-    content.append(element('p', source.text), link);
+  function reference(source, className) {
+    const section = element('section', '', className);
+    section.append(element('p', source.text), formLink(source.title, source.url));
+    content.append(section);
   }
+  content.append(element('h3', '休む日と運動の中止基準'));
+  reference(COACH_PRINCIPLES.safety, 'safety');
   content.append(element('h3', 'このアプリの決め方'));
-  for (const rule of COACH_PRINCIPLES.rules) content.append(element('p', rule));
+  const rules = element('ul');
+  for (const rule of COACH_PRINCIPLES.rules) rules.append(element('li', rule));
+  content.append(rules, element('h3', '研究で確認されたこと'));
+  for (const source of COACH_PRINCIPLES.research) reference(source, 'research');
 }
 
 function coachHistory(repliesOnly) {
@@ -787,6 +789,42 @@ function coachHistory(repliesOnly) {
 
 let coachDraft = '';
 
+function latestReplyCard(reply) {
+  const card = element('section', '', 'latest-reply slab');
+  const heading = element('div', '', 'coach-byline');
+  heading.append(coachAvatar(), element('h2', '最新の返信'));
+  card.append(heading);
+  if (reply.quote) card.append(element('blockquote', reply.quote));
+  card.append(element('p', reply.text));
+  return card;
+}
+
+function planFocus(plan) {
+  const groups = new Map();
+  for (const item of plan.exercises) {
+    const ex = resolvePlanExercise(state, item);
+    if (!ex) continue;
+    if (!groups.has(ex.part)) groups.set(ex.part, []);
+    groups.get(ex.part).push(ex);
+  }
+  if (!groups.size) return;
+  const card = element('section', '', 'plan-focus');
+  card.append(element('h2', '計画の狙い'));
+  for (const [part, moves] of groups) {
+    const row = element('div', '', 'focus-row');
+    row.append(element('h3', part));
+    moves.forEach((ex, index) => {
+      const cell = element('div');
+      if (moves.length > 1) cell.append(element('b', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'[index] ?? String(index + 1), 'num'));
+      cell.append(element('strong', ex.name));
+      if (ex.focus.trim()) cell.append(element('p', ex.focus));
+      row.append(cell);
+    });
+    card.append(row);
+  }
+  view.append(card);
+}
+
 function renderCoach() {
   const today = localDate(new Date());
   const plan = loadPlan();
@@ -823,18 +861,31 @@ function renderCoach() {
     .filter(row => row.change).sort((a, b) => b.change.toDate.localeCompare(a.change.toDate))[0];
   if (latest) review.append(element('p', latest.ex.name + '　' + transferText(latest.ex, latest.change), 'transfer'));
   if (active && plan.reviewOn) review.append(element('p', '次の見直し　' + shortDate(plan.reviewOn), 'next'));
-  view.append(element('h1', 'コーチ', 'h1'), strategy, review);
   const { posts, seen } = coachFeed();
   const unread = unreadPosts(posts, seen);
-  const replies = unread.filter(post => post.kind === 'reply').length;
+  const replies = coachTimeline(state, unread).filter(item => item.kind === 'reply');
+  const heading = element('div', '', 'coach-heading');
+  heading.append(element('h1', 'コーチ', 'h1'));
+  const [latestUpdate] = [plan?.generatedAt, ...posts.map(post => post.at)]
+    .filter(at => at && Number.isFinite(Date.parse(at)))
+    .sort((a, b) => Date.parse(b) - Date.parse(a));
+  if (latestUpdate) {
+    const label = latestUpdate === plan?.generatedAt ? '計画更新' : '最終投稿';
+    heading.append(element('small', label + '　' + coachTimeLabel(latestUpdate, new Date())));
+  }
+  view.append(heading);
+  if (replies.length) view.append(latestReplyCard(replies[0]));
+  view.append(strategy);
+  if (active) planFocus(plan);
+  view.append(review);
   function link(label, open, count = 0) {
     const button = action(label, open, 'coach-link');
     if (count) button.append(element('b', '未読 ' + count + '件'));
     button.append(element('span', '›', 'chev'));
     view.append(button);
   }
-  link('コーチからの返信', () => coachHistory(true), replies);
-  link('過去のやり取り', () => coachHistory(false), unread.length - replies);
+  link('コーチからの返信', () => coachHistory(true), replies.length);
+  link('過去のやり取り', () => coachHistory(false), unread.length - replies.length);
   link('指導の根拠', coachPrinciples);
   const waiting = unrepliedCoachItems(state, posts).length;
   if (waiting) view.append(element('p', waiting + '件の返信待ちです。', 'note'));
@@ -845,6 +896,11 @@ function renderCoach() {
     workoutInsight(today, dailyMenu(today));
   }
   dock.className = 'press compose';
+  if (replies.length) dock.append(action('返信を既読にする', () => {
+    markSeen([replies[0]]);
+    render();
+    view.scrollTop = 0;
+  }, 'pill read-reply'));
   const input = element('textarea');
   input.rows = 1;
   input.value = coachDraft;
@@ -1655,7 +1711,7 @@ function completedHome(today, sets, daily) {
 function currentMove(item) {
   const ex = state.exercises.find(ex => ex.id === item.exerciseId);
   if (!ex || (ex.name === item.name && ex.type === item.type)) return item;
-  return { ...item, name: ex.name, type: ex.type, part: ex.part, cue: '' };
+  return { ...item, name: ex.name, type: ex.type, part: ex.part, cue: '', focus: '' };
 }
 
 function renderToday() {
@@ -1719,7 +1775,8 @@ function renderPlan(resume, today, todaySets, daily) {
   const plannedCount = resume ? training.entries.reduce((n, entry) => n + entry.goal, 0)
     : daily.exercises.reduce((n, item) => n + item.sets, 0);
   const title = resume ? '途中から再開' : !ids.length ? 'メニューを選択' :
-    !manual ? focus.join('と') : menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
+    !manual ? (focus.length === 1 ? focus[0] + 'に集中' : focus.join('と')) :
+    menu.planDate === today ? (menu.place === 'gym' ? 'ジムメニュー' : '自宅メニュー') :
     copied ? shortDate(menu.sourceDate) + 'のメニュー' : menu.kind === 'custom' ? '今日のメニュー' : menuName();
   hello.textContent = title;
   const picker = action('種目を変える', () => changeMenu(), 'pill');
@@ -1797,12 +1854,14 @@ function renderPlan(resume, today, todaySets, daily) {
           if (!item.isNew || resume) return go('detail', { id, from: 'today' });
           if (guide) return showForm(item, guide, '目安　' + item.targets.join(' / ') + unit(item));
           const { content } = homeSheet(item.name);
+          if (item.focus?.trim()) content.append(element('p', item.focus, 'move-focus'));
           content.append(element('h3', 'フォームの要点'), element('p', item.cue || '要点は未登録です。'),
             element('p', '目安　' + item.targets.join(' / ') + unit(item)));
         }, 'ln prescription');
         row.dataset.exerciseId = id;
         const name = element('span', item.name, 'name');
         if (item.isNew && !resume) name.append(element('b', '新種目', 'new'));
+        if (item.focus?.trim()) name.append(element('small', item.focus, 'move-focus'));
         name.append(element('small', (guide ? item.part + '・' : '') +
           (loadText(item, item.load) || '自重') + '・' + item.sets + 'セット'));
         const aim = element('span', '', 'aim');
@@ -1925,6 +1984,7 @@ function showForm(ex, guide, target) {
   const { sheet, content } = homeSheet(ex.name);
   formParent = screen;
   sheet.classList.add('form-sheet');
+  if (ex.focus?.trim()) content.append(element('p', ex.focus, 'move-focus'));
   const frames = element('div', '', 'form-frames');
   const notice = element('p', '', 'form-notice');
   notice.setAttribute('role', 'status');
@@ -3659,12 +3719,25 @@ function partOptions(selected, onChange) {
   return group;
 }
 
-function feedbackForm(session) {
+function coachingCard(session) {
+  const { headline, detail, weekSummary, nextPreview } = sessionCoaching(state, session, loadPlan(), session.date);
+  const card = element('section', '', 'session-coaching');
+  const byline = element('div', '', 'coach-byline');
+  byline.append(coachAvatar(), element('b', 'コーチからの講評'));
+  card.append(byline, element('h2', headline), element('p', detail),
+    element('p', weekSummary, 'coach-week'), element('p', nextPreview, 'coach-next'));
+  return card;
+}
+
+function feedbackForm(sessions) {
+  // 記録中のセッションと、同日の回答が最優先される保存先を分ける。
+  const report = sessions.at(-1);
+  const ids = new Set(sessions.flatMap(s => s.sets.map(set => set.exerciseId)));
   const form = element('section', '', 'feedback');
   const status = element('p', '', 'report');
   status.setAttribute('role', 'status');
   function update(change) {
-    if (!saveReport(session, change)) return;
+    if (!saveReport(report, change)) return;
     if ((change.discomfort?.length || change.jointExercises?.length) && variant === 'custom') {
       variant = 'standard';
       try { localStorage.removeItem('kintore:manual'); } catch {}
@@ -3672,6 +3745,7 @@ function feedbackForm(session) {
     draw();
     const avoided = change.discomfort;
     const joints = change.jointExercises;
+    if (avoided || joints) view.querySelector('.session-coaching').replaceWith(coachingCard(sessions[0]));
     const names = joints?.map(id => state.exercises.find(ex => ex.id === id)?.name);
     const message = joints?.length
       ? names.join('・') + 'は次回候補から外し、同じ部位の別種目を優先します。'
@@ -3684,14 +3758,19 @@ function feedbackForm(session) {
   }
   function draw() {
     const efforts = element('div', '', 'efforts');
-    for (const [key, label] of [['easy', '余裕あり'], ['just', 'ちょうどいい'], ['hard', 'きつい']]) {
+    for (const [key, label, hint] of [
+      ['easy', '余裕あり', 'あと数回できる'], ['just', 'ちょうどいい', 'あと2〜3回'], ['hard', 'きつい', 'フォーム限界']
+    ]) {
       const button = action(label, () => update({ effort: key }));
-      button.setAttribute('aria-pressed', String(session.feedback?.effort === key));
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-description', hint);
+      button.append(element('small', hint));
+      button.setAttribute('aria-pressed', String(report.feedback?.effort === key));
       efforts.append(button);
     }
-    const { avoidParts, jointExercises } = exerciseExclusions(state, session.date);
+    const { avoidParts, jointExercises } = exerciseExclusions(state, report.date);
     const joints = element('div', '', 'joint-options');
-    for (const id of new Set(session.sets.map(set => set.exerciseId))) {
+    for (const id of ids) {
       const ex = state.exercises.find(ex => ex.id === id);
       if (!ex) continue;
       const selected = jointExercises.includes(id);
@@ -3738,7 +3817,7 @@ function renderSummary() {
   } else {
     view.append(element('p', dayLabel(date) + '曜 ・ 通算 ' + totalDays(state) + '日目', 'k'),
       element('h1', '今日の記録', 'exname'));
-    if (session?.sets.length) view.append(element('p', '記録しました。', 'saved'));
+    if (session?.sets.length) view.append(element('p', '記録しました。', 'saved'), coachingCard(session));
   }
   const ids = [...new Set(session?.sets.map(set => set.exerciseId) ?? [])];
   const bests = session ? session.sets.filter(set => prKind(asOf, set, session.id) === 'pr')
@@ -3854,7 +3933,7 @@ function renderSummary() {
   }
   if (ids.length) {
     weeklyGauges(date, session);
-    view.append(feedbackForm(session));
+    view.append(feedbackForm(sessions));
   }
   const week = element('div', '', 'bm-card');
   weekHeading(week, date);
@@ -4111,7 +4190,17 @@ function renderDetail() {
   const body = screen.id === 'body';
   const ex = state.exercises.find(ex => ex.id === screen.id);
   const previous = action(screen.from === 'today' ? '‹ 今日' : screen.from === 'coach' ? '‹ コーチ' : '‹ 進捗', back, 'back');
-  view.append(body ? previous : withFormButton(previous, ex, 'フォーム'), element('h1', body ? '体重' : ex.name, 'exname'));
+  const daily = screen.from === 'today' && !body
+    ? (training?.date === today && training.daily || dailyMenu(today)) : null;
+  const item = daily?.exercises.find(move => move.exerciseId === screen.id);
+  const move = item ? currentMove(item) : ex;
+  view.append(body ? previous : withFormButton(previous, move, 'フォーム'), element('h1', body ? '体重' : ex.name, 'exname'));
+  if (item && (move.focus?.trim() || move.cue)) {
+    const tips = element('div', '', 'move-tips');
+    if (move.focus?.trim()) tips.append(element('b', move.focus));
+    if (move.cue) tips.append(element('p', move.cue));
+    view.append(tips);
+  }
   const entries = body
     ? [...state.body].sort((a, b) => a.date.localeCompare(b.date))
     : setHistory(state, ex.id);

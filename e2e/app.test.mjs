@@ -8,7 +8,7 @@ import path from 'node:path';
 import { chromium } from 'playwright';
 import { fixture } from './fixture.mjs';
 import { localDate, line, firstSetResult, menuExercises, prefill, weekHeat, clearCount,
-  bodyAvg7, feed, setHistory, weekStart, value, load } from '../logic.js';
+  bodyAvg7, feed, setHistory, weekStart, value, load, COACH_PRINCIPLES, sessionCoaching } from '../logic.js';
 
 const root = path.resolve(import.meta.dirname, '..');
 const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml',
@@ -3613,6 +3613,227 @@ function coachPlan(now = new Date()) {
   };
 }
 
+function focusPlan(now) {
+  const plan = coachPlan(now);
+  plan.onePerPart = true;
+  plan.priority = ['胸', '肩'];
+  plan.phase.goal = '胸と肩を別の日に鍛える';
+  plan.phase.weeklySets = { 胸: 6, 肩: 3 };
+  plan.exercises = [
+    { ...plan.exercises[2], focus: '大胸筋の中央', cue: '胸を広げて下ろします。' },
+    { exerciseId: 'e4', sets: 3, focus: '大胸筋の上部' },
+    { ...plan.exercises[1], focus: '三角筋の横' }
+  ];
+  return plan;
+}
+
+async function checkPhoneLayout(page, { emptyPress = false } = {}) {
+  const dock = page.locator('.press');
+  for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }]) {
+    await page.setViewportSize(size);
+    await principles(page);
+    assert.deepEqual(await page.locator('.see, .press, .focus-row, .prescription, .efforts button, dialog[open] .stack')
+      .evaluateAll(nodes => nodes.filter(node => node.scrollWidth > node.clientWidth + 1)
+        .map(node => node.className)), []);
+    if (emptyPress) {
+      assert.ok(await dock.evaluate(node => node.matches(':empty') && node.getClientRects().length === 0),
+        'empty press should take up no space');
+    } else {
+      assert.ok(await dock.isVisible(), 'press is hidden');
+      assert.ok(await dock.evaluate(node => {
+        const paper = document.querySelector('.see');
+        return node.getBoundingClientRect().top >= paper.getBoundingClientRect().bottom;
+      }), 'press overlaps the paper');
+    }
+  }
+}
+
+test('single-part focus follows the prescription through details, form, resume and live feedback', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const data = fixture(now), plan = focusPlan(now);
+  data.sessions = [];
+  const { page, errors, close } = await open({ data, now, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  assert.equal(await page.textContent('.hello'), '胸に集中');
+  assert.match(await page.textContent('.why'), /胸と肩は負担が重なる/);
+  assert.deepEqual(await page.locator('.prescription .move-focus').allTextContents(), ['大胸筋の中央']);
+  await checkPhoneLayout(page);
+  await page.locator('.variants').getByText('別部位').click();
+  assert.equal(await page.textContent('.prescription .move-focus'), '三角筋の横');
+  await page.locator('.prescription').click();
+  assert.match(await sheet(page).textContent(), /三角筋の横.*肩をすくめずに上げます/);
+  await closeSheet(page);
+  await page.locator('.variants').getByText('標準').click();
+  await page.locator('.prescription').click();
+  assert.match(await page.textContent('.move-tips'), /大胸筋の中央.*胸を広げて下ろします/);
+  await page.locator('.form-button').click();
+  assert.equal(await sheet(page).locator('.move-focus').textContent(), plan.exercises[0].focus);
+  assert.equal(await sheet(page).locator('.form-tip').textContent(), plan.exercises[0].cue);
+  await checkPhoneLayout(page, { emptyPress: true });
+  await closeSheet(page);
+  await page.locator('.back').click();
+  await press(page, '始める').click();
+  await complete(page);
+  await press(page, '休憩を終える').click();
+  await page.reload();
+  assert.match(await page.textContent('.resume-card'), /1 \/ 3セット/);
+  assert.equal(await page.textContent('.prescription .move-focus'), '大胸筋の中央');
+  await press(page, '続きから').click();
+  await finishTraining(page);
+  const saved = await stored(page);
+  const session = saved.sessions[0];
+  assert.equal(session.sets[0].reps, 18);
+  assert.equal(await page.textContent('.session-coaching h2'), '腕立て伏せの初回記録ができました。');
+  assert.equal(await page.textContent('.session-coaching h2 + p'), '腕立て伏せは1セット、1セット目は自重で18回でした。');
+  const result = sessionCoaching(saved, session, plan, session.date);
+  assert.deepEqual(await page.locator('.session-coaching :is(h2,p)').allTextContents(),
+    [result.headline, result.detail, result.weekSummary, result.nextPreview]);
+  assert.deepEqual(await page.locator('.efforts small').allTextContents(),
+    ['あと数回できる', 'あと2〜3回', 'フォーム限界']);
+  await checkPhoneLayout(page);
+  await page.getByRole('button', { name: '余裕あり', exact: true }).click();
+  assert.deepEqual((await stored(page)).sessions[0].feedback, { effort: 'easy' });
+  assert.match(await page.textContent('.coach-next'), /サイドレイズ/);
+  await page.locator('.part-options').getByText('肩').click();
+  assert.doesNotMatch(await page.textContent('.coach-next'), /サイドレイズ/);
+  await page.reload();
+  await page.getByLabel('今日の記録を見る').click();
+  await page.waitForSelector('.sumrow');
+  assert.equal(await page.locator('.session-coaching').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
+test('regenerating a menu after chest work excludes shoulders and saves split-day answers to the last session', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const data = fixture(now), plan = focusPlan(now);
+  plan.exercises = [plan.exercises[0], plan.exercises[2]];
+  const [chest, , , row] = data.sessions[0].sets;
+  const day = { date: localDate(now), light: false, note: '' };
+  data.sessions = [
+    { ...day, id: 'a', sets: [chest], feedback: { effort: 'easy', discomfort: ['肩'], jointExercises: ['e1'] } },
+    { ...day, id: 'b', sets: [row], feedback: { effort: 'hard', discomfort: [], jointExercises: [] } }
+  ];
+  const { page, errors, close } = await open({ data, now, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  assert.deepEqual(await page.locator('.pending-row .name').allTextContents(), ['腕立て伏せ']);
+  await press(page, '続きから').click();
+  await finishTraining(page);
+  const preview = () => page.textContent('.coach-next');
+  const shoulder = page.locator('.part-options').getByText('肩', { exact: true });
+  const joint = page.locator('.joint-options').getByText('腕立て伏せ', { exact: true });
+  const check = async (discomfort, jointExercises, expected) => {
+    const [a, b] = (await stored(page)).sessions;
+    assert.deepEqual(a.feedback, data.sessions[0].feedback);
+    assert.deepEqual(b.feedback, { effort: 'just', discomfort, jointExercises });
+    assert.equal(await shoulder.getAttribute('aria-pressed'), String(discomfort.length > 0));
+    assert.equal(await joint.getAttribute('aria-pressed'), String(jointExercises.length > 0));
+    assert.equal(await preview(), expected);
+  };
+  assert.equal(await page.getByRole('button', { name: 'きつい', exact: true }).getAttribute('aria-pressed'), 'true');
+  await page.getByRole('button', { name: 'ちょうどいい', exact: true }).click();
+  await check([], [], '次回の候補は肩のサイドレイズです。');
+  await shoulder.click();
+  await check(['肩'], [], '次回の候補は胸の腕立て伏せです。');
+  await joint.click();
+  await check(['肩'], ['e1'], '次回の候補は胸の足上げ腕立てです。');
+  await joint.click();
+  await check(['肩'], [], '次回の候補は胸の腕立て伏せです。');
+  await shoulder.click();
+  await check([], [], '次回の候補は肩のサイドレイズです。');
+  await page.clock.setFixedTime(new Date('2026-10-21T12:00:00'));
+  await page.reload();
+  assert.equal(await page.locator('.prescription').count(), 1);
+  assert.match(await page.textContent('.prescription .name'), /^サイドレイズ/);
+  assert.deepEqual(errors, []);
+});
+
+test('a zero-rep attempt at 7kg after 5kg for 10 reps is recorded without a weight record', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const data = fixture(now), plan = coachPlan(now);
+  Object.assign(data.exercises[0], { name: 'プレス', type: 'weight', nextId: null });
+  data.sessions = [{ id: 'prior', date: '2026-10-19', light: false, note: '',
+    sets: [{ exerciseId: 'e1', reps: 10, kg: 5, sec: null, bandId: null }] }];
+  plan.exercises = [{ exerciseId: 'e1', sets: 3, kg: 7, target: 1 }];
+  const { page, errors, close } = await open({ data, now, extra: { 'kintore:plan': plan } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await press(page, '始める').click();
+  await press(page, 'プレス 1回減らす').click();
+  await complete(page);
+  await finishTraining(page);
+  const { reps, kg } = (await stored(page)).sessions.at(-1).sets[0];
+  assert.deepEqual({ reps, kg }, { reps: 0, kg: 7 });
+  assert.equal(await page.textContent('.session-coaching h2'), 'プレスを1セット実施しました。');
+  assert.equal(await page.textContent('.session-coaching h2 + p'), 'プレスは1セット、1セット目は7kgで0回でした。');
+  assert.doesNotMatch(await page.textContent('.see'), /最高重量|負荷を上げ/);
+  assert.deepEqual(errors, []);
+});
+
+test('a long unbroken reply URL wraps within the home card and identifies the latest post', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const text = 'https://example.org/' + 'abc123'.repeat(80);
+  const posts = [{ id: 'url', kind: 'reply', text, at: now.toISOString() }];
+  const plan = focusPlan(now);
+  plan.generatedAt = '2026-10-18T12:00:00Z';
+  const { page, errors, close } = await open({ data: fixture(now), now, extra: {
+    'kintore:posts': posts, 'kintore:plan': plan
+  } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await checkPhoneLayout(page);
+  assert.equal(await page.textContent('.card .preview'), text);
+  assert.deepEqual(await page.locator('.feed .card, .card .preview').evaluateAll(nodes =>
+    nodes.filter(node => node.scrollWidth > node.clientWidth + 1).map(node => node.className)), []);
+  await tab(page, 'コーチ').click();
+  assert.equal(await page.textContent('.coach-heading small'), '最終投稿　いま');
+  await checkPhoneLayout(page);
+  assert.deepEqual(errors, []);
+});
+
+test('coach surfaces one unread reply at a time and shows the active plan by part', async t => {
+  const now = new Date('2026-10-20T12:00:00');
+  const plan = focusPlan(now);
+  const posts = [
+    { id: 'news', at: '2026-10-20T09:00:00+09:00', kind: 'weekly', text: '今週のまとめ' },
+    { id: 'old', at: '2026-10-20T07:00:00+09:00', kind: 'reply', text: '前の返信' },
+    { id: 'new', at: '2026-10-19T23:00:00Z', kind: 'reply', quote: '胸と肩は同じ日？', text: '別の日に分けます。\n肩は次回です。' }
+  ];
+  const { page, errors, close } = await open({ data: fixture(now), now, extra: {
+    'kintore:plan': plan, 'kintore:posts': posts
+  } });
+  t.after(close);
+  page.setDefaultTimeout(5000);
+  await tab(page, 'コーチ').click();
+  assert.match(await page.textContent('.coach-heading small'), /計画更新.*いま/);
+  assert.equal(await page.textContent('.see > section:first-of-type h2'), '最新の返信');
+  assert.equal(await page.textContent('.latest-reply blockquote'), posts[2].quote);
+  assert.equal(await page.textContent('.latest-reply p'), posts[2].text);
+  assert.deepEqual(await page.locator('.plan-focus h3').allTextContents(), ['胸', '肩']);
+  assert.deepEqual(await page.locator('.focus-row .num').allTextContents(), ['A', 'B']);
+  assert.deepEqual(await page.locator('.focus-row strong').allTextContents(), ['腕立て伏せ', '足上げ腕立て', 'サイドレイズ']);
+  assert.deepEqual(await page.locator('.focus-row p').allTextContents(), plan.exercises.map(ex => ex.focus));
+  assert.equal(await page.textContent('.tabs .badge'), '3');
+  await checkPhoneLayout(page);
+  assert.equal(await page.locator('.see .latest-reply button').count(), 0);
+  const read = press(page, '返信を既読にする');
+  assert.ok(await read.isVisible());
+  await read.click();
+  assert.equal(await page.textContent('.tabs .badge'), '2');
+  assert.equal(await page.textContent('.latest-reply p'), posts[1].text);
+  await read.click();
+  assert.equal(await page.locator('.latest-reply').count(), 0);
+  assert.equal(await read.count(), 0);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('kintore:seen'))), ['new', 'old']);
+  assert.equal(await page.textContent('.tabs .badge'), '1');
+  await page.clock.setFixedTime(new Date('2026-12-01T12:00:00'));
+  await page.reload();
+  await tab(page, 'コーチ').click();
+  assert.equal(await page.locator('.latest-reply, .plan-focus').count(), 0);
+  assert.deepEqual(errors, []);
+});
+
 test('onePerPart starts the displayed pair and rotates to an unregistered move the next day', async t => {
   const now = new Date('2026-10-20T12:00:00');
   const data = fixture(now), plan = coachPlan(now);
@@ -3802,8 +4023,13 @@ test('coach strategy, review, separate replies, evidence and progress use actual
   await closeSheet(page);
   await page.getByRole('button', { name: /指導の根拠/ }).click();
   assert.deepEqual(await sheet(page).locator('h3').allTextContents(),
-    ['研究で確認されたこと', 'このアプリの決め方']);
-  assert.equal(await sheet(page).locator('a[href^="https://pubmed.ncbi.nlm.nih.gov/"]').count(), 2);
+    ['休む日と運動の中止基準', 'このアプリの決め方', '研究で確認されたこと']);
+  assert.deepEqual(await sheet(page).locator('li').allTextContents(), COACH_PRINCIPLES.rules);
+  assert.equal(await sheet(page).locator('a[href^="https://pubmed.ncbi.nlm.nih.gov/"]').count(), 7);
+  const sources = [COACH_PRINCIPLES.safety, ...COACH_PRINCIPLES.research];
+  assert.deepEqual(await sheet(page).locator('section').evaluateAll(items => items.map(item => ({
+    text: item.querySelector('p').textContent, title: item.querySelector('a').textContent, url: item.querySelector('a').href
+  }))), sources.map(({ text, title, url }) => ({ text, title, url })));
   await principles(page);
   await closeSheet(page);
   await tab(page, '進捗').click();

@@ -65,8 +65,8 @@ button, a, input, select, textarea { touch-action:manipulation; }
 .week i.t:not(.d) { background:transparent; }
 .post { font-size:14px; line-height:1.55; padding:8px 0 0; }
 .post b { color:var(--shu); font-size:12px; margin-right:6px; }
-.preview { white-space:pre-wrap; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
-.card { border:1px solid var(--hair); background:#fff; border-radius:16px; padding:10px 12px; display:grid; grid-template-columns:32px 1fr; gap:10px; margin-top:12px; width:100%; text-align:left; }
+.preview { white-space:pre-wrap; overflow-wrap:anywhere; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.card { border:1px solid var(--hair); background:#fff; border-radius:16px; padding:10px 12px; display:grid; grid-template-columns:32px minmax(0,1fr); gap:10px; margin-top:12px; width:100%; text-align:left; }
 .card .av { width:32px; height:32px; font-size:13px; }
 .card p { font-size:13px; line-height:1.55; }
 .card .who { font-size:12px; font-weight:900; }
@@ -1275,5 +1275,45 @@ dialog.coach-sheet[open] { display:flex; flex-direction:column; overflow:hidden;
 .form-sheet .form-credit, .form-sheet .form-credit a { color:#becee7; font-size:12px; }
 .form-sheet .form-notice:empty { display:none; }
 .form-sheet .form-tip { background:#2b4069; border-radius:12px; padding:10px 14px; font-size:15px; }
+
+/* その日の狙いは処方と詳細に、動作の注意点は詳細に添える。 */
+.lines .prescription .name .move-focus { color:var(--ai); font-size:13px; text-wrap:pretty; }
+.move-tips, .sheet .move-focus { overflow-wrap:anywhere; font-size:15px; }
+.move-tips { flex:none; margin-top:10px; padding-left:12px; border-left:3px solid var(--shu); }
+.move-tips p { color:var(--mute); }
+.sheet .move-focus { color:#ffba9d; font-weight:700; }
+
+.session-coaching, .latest-reply, .plan-focus {
+  flex:none; margin-top:14px; padding:16px; border-radius:18px; overflow-wrap:anywhere;
+}
+.session-coaching { background:linear-gradient(115deg,var(--ai),#29416a); color:white; font-size:14px; line-height:1.7; }
+.session-coaching .coach-byline { color:#dae5fa; font-size:13px; }
+.session-coaching h2 { font-size:19px; line-height:1.45; margin:6px 0; }
+.coach-week, .coach-next { font-size:13px; color:#e2eaf9; }
+.coach-week { margin-top:12px; border-top:1px solid #ffffff38; padding-top:10px; }
+.coach-next { margin-top:8px; border-left:3px solid #ff8765; padding-left:10px; }
+.efforts button { padding:8px 2px; }
+.efforts small { display:block; font:500 12px/1.5 var(--ja); color:var(--mute); }
+.efforts [aria-pressed=true] small { color:#dae5fa; }
+
+.coach-heading { display:flex; align-items:baseline; justify-content:space-between; gap:8px; flex-wrap:wrap; }
+.coach-heading small { color:var(--mute); font-size:12px; }
+.latest-reply { padding-top:10px; font-size:15px; line-height:1.7; }
+.latest-reply h2, .plan-focus h2 { font-size:17px; }
+.compose .read-reply { grid-column:1 / -1; justify-content:center; min-height:44px; color:white; border:1px solid #8195bd; }
+.latest-reply blockquote, .latest-reply p { white-space:pre-wrap; margin-top:10px; }
+.latest-reply blockquote { border-left:2px solid #ff8765; padding-left:10px; color:#cfdbef; font-size:13px; }
+.plan-focus { background:white; border:1px solid var(--hair); padding-block:12px 4px; }
+.plan-focus h2 { margin-bottom:8px; }
+.focus-row { display:grid; grid-template-columns:2em repeat(2,minmax(0,1fr)); gap:8px; border-top:1px solid var(--hair); padding:11px 0; font-size:13px; }
+.focus-row h3 { grid-row:1 / span 2; font-size:13px; }
+.focus-row > div:only-of-type { grid-column:2 / -1; }
+.focus-row .num { color:var(--shu); font-size:17px; margin-right:5px; }
+.focus-row p { margin-top:3px; color:var(--mute); line-height:1.5; }
+.coach-sheet .safety { background:var(--ai2); border-left:3px solid var(--shu-ai); border-radius:4px 12px 12px 4px; padding:12px; }
+.coach-sheet ul { padding-left:1.3em; }
+.coach-sheet li + li { margin-top:8px; }
+.coach-sheet .research + .research { border-top:1px solid #ffffff38; padding-top:12px; }
+.coach-sheet :is(.safety,.research) a { display:block; padding:8px 0; color:#ffae94; font-size:14px; }
 
 .form-frames.playing figcaption { min-height:3em; }
